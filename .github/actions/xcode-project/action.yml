@@ -31,13 +31,15 @@ runs:
         echo "$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION/xcodegen/bin" >> "$GITHUB_PATH"
 
     - name: Generate the Xcode project
-      # project.yml expands ${VAR} from the environment, so XcodeGen runs with an empty one:
-      # no secret can ever reach the generated (committed) project file.
+      # project.yml expands ${VAR} from the environment, so XcodeGen runs with an almost empty
+      # one: no secret can ever reach the generated (committed) project file. XcodeGen needs
+      # USER (it fails with "Couldn't find current username" without it) and a temp folder.
       shell: bash
       run: |
         set -euo pipefail
         xcodegen --version
-        env -i HOME="$HOME" PATH="$PATH" xcodegen generate --spec project.yml
+        env -i HOME="$HOME" PATH="$PATH" USER="${USER:-runner}" TMPDIR="${TMPDIR:-/tmp}" \
+          xcodegen generate --spec project.yml
 
     - name: Install the Metal toolchain if missing
       # MLX compiles Metal shaders; Xcode 26 ships the Metal toolchain as a separate download.
