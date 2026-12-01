@@ -1,0 +1,22 @@
+# OpenVision OC: SwiftLint covers the fork's own code only (docs/fork/PLAN.md section 12), so
+# upstream merges never fail on style. CI runs it in ci.yml's lint job; only errors fail it.
+included:
+  - OpenVision/OC
+  - Packages/OVCore/Sources
+  - Packages/OVCore/Tests
+
+opt_in_rules:
+  - force_unwrapping
+
+force_unwrapping: error
+force_cast: error
+force_try: error
+
+custom_rules:
+  no_print:
+    name: "No print"
+    regex: '\b(print|debugPrint)\s*\('
+    match_kinds:
+      - identifier
+    message: "Use os.Logger, with privacy: .private for transcripts, URLs and ids (CLAUDE.md)."
+    severity: error

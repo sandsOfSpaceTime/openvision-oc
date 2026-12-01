@@ -8,6 +8,15 @@ name: CI
 #
 # Standard GitHub-hosted macOS runners are free for public repositories. Keep this on the
 # plain `macos-*` labels — "larger" runners are billed even for public repos.
+#
+# OpenVision OC (session 1.1) adds, per docs/fork/PLAN.md sections 4 and 12:
+#   project  - the committed OpenVision.xcodeproj and package pins match project.yml
+#   test     - OpenVisionTests on the iOS simulator
+#   lint     - SwiftLint on the fork's own code (OpenVision/OC, Packages/OVCore)
+#   pins     - every package and action pinned exactly
+#   secrets  - gitleaks on the fork's own commits and the current files
+# Every macOS job regenerates the project from project.yml first (.github/actions/xcode-project).
+# Every action is pinned to a full commit SHA.
 
 on:
   pull_request:
@@ -18,6 +27,9 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   # Pin the Xcode on the image so a runner image update can't change the SDK underneath a PR.
   # Bump deliberately (and check the pinned mlx-swift-lm still compiles) when moving to a new
@@ -25,34 +37,88 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
 jobs:
+  project:
+    name: Xcode project matches project.yml
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - uses: ./.github/actions/xcode-project
+
+      - name: Resolve packages
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project OpenVision.xcodeproj \
+            -scheme OpenVision \
+            -clonedSourcePackagesDirPath .spm \
+          | xcbeautify --renderer github-actions
+
+      - name: Check the committed project is up to date
+        id: check
+        run: |
+          resolved=OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          echo "Resolved package pins:"
+          jq -r '.pins[] | "  \(.identity) \(.state.version // "-") \(.state.revision)"' "$resolved"
+          changes=$(git status --porcelain --untracked-files=all -- OpenVision.xcodeproj)
+          if [ -z "$changes" ]; then
+            echo "OpenVision.xcodeproj matches project.yml and the committed pins."
+            exit 0
+          fi
+          echo "$changes"
+          git --no-pager diff --stat -- OpenVision.xcodeproj
+          echo "stale=true" >> "$GITHUB_OUTPUT"
+          echo "::error::OpenVision.xcodeproj doesn't match project.yml. Never edit it by hand: run 'gh run download ${{ github.run_id }} -n xcodeproj -D OpenVision.xcodeproj', check the diff, and commit it."
+          exit 1
+
+      - name: Upload the regenerated project
+        if: failure() && steps.check.outputs.stale == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcodeproj
+          path: |
+            OpenVision.xcodeproj/project.pbxproj
+            OpenVision.xcodeproj/xcshareddata/xcschemes/
+            OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          if-no-files-found: error
+
   build:
     name: Build app + tests (iOS device, unsigned)
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Provide the gitignored config files
-        # Same two copies the README asks a new contributor to make. The project refuses to
-        # build without them; the examples' placeholder values are enough to compile, and the
-        # real values only matter at runtime on a device.
-        run: |
-          cp Config.xcconfig.example Config.xcconfig
-          cp OpenVision/Config/Config.swift.example OpenVision/Config/Config.swift
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache Swift packages
-        # Package.resolved is gitignored (whole xcworkspace), so key on the files that hold
-        # the pins. The MLX, Kokoro and Meta DAT checkouts are the slow part of a cold build.
-        uses: actions/cache@v6
+        # The MLX, Kokoro and Meta DAT checkouts are the slow part of a cold build.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
-          key: spm-${{ runner.os }}-${{ hashFiles('OpenVision.xcodeproj/project.pbxproj', 'project.yml') }}
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
+
+      - name: Cache DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData
+          key: deriveddata-device-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: deriveddata-device-${{ runner.os }}-
+
+      - uses: ./.github/actions/xcode-project
 
       - name: Show toolchain
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          swift --version
 
       - name: Build for testing
         # mlx-swift ships a build plugin (CudaBuild) and mlx-swift-lm uses Swift macros; Xcode
@@ -67,6 +133,7 @@ jobs:
             -derivedDataPath DerivedData \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            $PACKAGE_RESOLUTION_FLAGS \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY= \
@@ -75,8 +142,124 @@ jobs:
 
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: xcodebuild-logs
+          name: xcodebuild-logs-device
           path: DerivedData/Logs/Build/*.xcactivitylog
           if-no-files-found: ignore
+
+  test:
+    name: Unit tests (iOS simulator)
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # iPhone 17 on iOS 26.5, the newest simulator runtime the image installs for Xcode 26.6.
+      SIMULATOR: platform=iOS Simulator,name=iPhone 17,OS=26.5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Cache DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData
+          key: deriveddata-simulator-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: deriveddata-simulator-${{ runner.os }}-
+
+      - uses: ./.github/actions/xcode-project
+
+      - name: Test on the simulator
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project OpenVision.xcodeproj \
+            -scheme OpenVision \
+            -destination "$SIMULATOR" \
+            -clonedSourcePackagesDirPath .spm \
+            -derivedDataPath DerivedData \
+            -resultBundlePath TestResults.xcresult \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            $PACKAGE_RESOLUTION_FLAGS \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM= \
+          | xcbeautify --renderer github-actions
+
+      - name: Upload test results on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: |
+            TestResults.xcresult
+            DerivedData/Logs/Build/*.xcactivitylog
+          if-no-files-found: ignore
+
+  lint:
+    name: SwiftLint (OpenVision/OC, Packages/OVCore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: SwiftLint
+        # .swiftlint.yml scopes it to the fork's own code: no print, no force unwraps.
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 \
+            lint --no-cache --reporter github-actions-logging
+
+  pins:
+    name: Package pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check every dependency is pinned exactly
+        run: python3 .github/scripts/check_pins.py
+
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the fork's own commits are found by comparing with upstream-main
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Scan the fork's own commits
+        # Only commits that aren't upstream's: rayl15's history can't be changed, so a finding
+        # there would block CI for good. Update upstream-main before merging upstream into main.
+        run: |
+          git rev-parse --verify --quiet origin/upstream-main
+          gitleaks git --no-banner --redact --verbose --config .gitleaks.toml \
+            --log-opts="origin/upstream-main..HEAD" .
+
+      - name: Scan the current files
+        # Only tracked files at HEAD: not .git, caches or build output.
+        run: |
+          tree="$RUNNER_TEMP/tree"
+          mkdir -p "$tree"
+          git archive HEAD | tar -x -C "$tree"
+          gitleaks dir --no-banner --redact --verbose --config .gitleaks.toml "$tree"

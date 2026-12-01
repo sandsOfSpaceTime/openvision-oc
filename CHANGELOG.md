@@ -5,6 +5,26 @@ All notable changes to OpenVision will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## OpenVision OC (this fork)
+
+The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
+follow from `[Unreleased]` on.
+
+### Session 1.1 · Fork hygiene, OVCore and CI (2026-12-01)
+
+#### Changed
+- iOS 26.0 minimum; the app is "OpenVision OC", bundle id `in.dinesh.openvision.oc` (from `Config.xcconfig`), app link scheme `openvisionoc`
+- Every Swift package pinned exactly (`exactVersion` or `revision`), with `Package.resolved` committed and enforced in CI
+- No App Transport Security exceptions: only `https://` and `wss://` connections
+- Meta toolkit analytics and crash reporting opted out
+- The config examples hold placeholders only
+- `OC_HIDE_BACKENDS`, on by default, shows only OpenClaw. The other backends' settings, the Grok and OpenAI cloud voices and the onboarding backend card are hidden; their code stays
+
+#### Added
+- `Packages/OVCore`: the fork's pure-Swift logic on swift-crypto 5.2.0, linked into the app, with its first test
+- CI: the Xcode project regenerated from `project.yml` and checked, unit tests on the iOS simulator, SwiftLint for `OpenVision/OC` and OVCore, a pin check, gitleaks, OVCore tests on Linux (`core-tests.yml`), package and DerivedData caches, and the Metal toolchain when it's missing
+- `docs/fork/DEVICE-TESTS.md`, `docs/fork/DECISIONS.md` and `THIRD_PARTY_NOTICES.md`
+
 ## [Unreleased]
 
 ### Fixed (meeting notes, from the PR #76 review)

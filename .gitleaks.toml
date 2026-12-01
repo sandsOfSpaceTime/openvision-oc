@@ -1,0 +1,43 @@
+# OpenVision OC: gitleaks' default rules, plus the things CLAUDE.md says never to commit.
+# ci.yml's secrets job scans the fork's own commits (upstream-main..HEAD) and the current files.
+# Allowlist only verified false positives, each with a reason.
+
+title = "OpenVision OC"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "tailscale-magicdns-name"
+description = "Tailscale MagicDNS name: reveals the tailnet name or a Serve URL"
+regex = '''(?i)\b[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\b'''
+keywords = ["ts.net"]
+
+[[rules]]
+id = "tailscale-ipv4"
+description = "Tailscale IPv4 address (the 100.64/10 range)"
+regex = '''\b100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'''
+keywords = ["100."]
+
+[[rules]]
+id = "tailscale-ipv6"
+description = "Tailscale IPv6 address (the fd7a:115c:a1e0 prefix)"
+regex = '''(?i)\bfd7a:115c:a1e0:[0-9a-f:]+'''
+keywords = ["fd7a:115c:a1e0"]
+
+[[rules]]
+id = "meta-client-token"
+description = "Meta Wearables client token (AR, the app id and a hash, separated by bars)"
+regex = '''\bAR\|[0-9]{6,}\|[0-9a-fA-F]{20,}\b'''
+keywords = ["ar|"]
+
+[[allowlists]]
+description = "Upstream's placeholder addresses in its Hermes help text and tests (not real hosts)"
+targetRules = ["tailscale-magicdns-name", "tailscale-ipv4"]
+regexTarget = "match"
+regexes = [
+  '''^myhost\.tailnet\.ts\.net$''',
+  '''^server\.tail1234\.ts\.net$''',
+  '''^100\.88\.1\.2$''',
+  '''^100\.101\.102\.103$''',
+]

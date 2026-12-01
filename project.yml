@@ -1,10 +1,11 @@
 name: OpenVision
 options:
-  bundleIdPrefix: com.openvision
+  bundleIdPrefix: in.dinesh.openvision.oc
   # Bumped 16 → 18 for the on-device Gemma 4 (MLX) backend, which needs iOS 18 at runtime.
   # Revert to 16 + gate GemmaLocalService behind `if #available(iOS 18)` to keep older support.
+  # OpenVision OC: 26.0 for on-device SpeechAnalyzer (docs/fork/PLAN.md, decision 6).
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "26.0"
   xcodeVersion: "15.0"
   generateEmptyDirectories: true
   groupSortPosition: top
@@ -20,7 +21,9 @@ settings:
     PRODUCT_BUNDLE_IDENTIFIER: ${PRODUCT_BUNDLE_IDENTIFIER}
     META_APP_ID: ${META_APP_ID}
     CLIENT_TOKEN: ${CLIENT_TOKEN}
-    APP_LINK_URL_SCHEME: ${APP_LINK_URL_SCHEME}
+    # OpenVision OC: the fork's name and app link scheme. The bundle id stays in Config.xcconfig.
+    APP_LINK_URL_SCHEME: openvisionoc
+    OC_DISPLAY_NAME: "OpenVision OC"
 
 configs:
   Debug:
@@ -67,7 +70,12 @@ targets:
         ENABLE_PREVIEWS: true
         CODE_SIGN_ENTITLEMENTS: OpenVision/OpenVision.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: OpenVision/OpenVision-Bridging-Header.h
+        # OpenVision OC: show only the OpenClaw backend in the UI; the other backends' code stays
+        # (OpenVision/OC/BackendVisibility.swift).
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) OC_HIDE_BACKENDS
     dependencies:
+      # OpenVision OC: the fork's pure logic, tested on Linux (Packages/OVCore, core-tests.yml).
+      - package: OVCore
       - package: meta-wearables-dat-ios
         products:
           - MWDATCore
@@ -157,6 +165,9 @@ packages:
   # and reproducibility (source frozen in-repo, not pulled live). Shares mlx-swift with mlx-swift-lm.
   KokoroSwift:
     path: Vendor/kokoro-ios
+  # OpenVision OC: pure Swift on swift-crypto, no Apple-only frameworks (docs/fork/PLAN.md section 11).
+  OVCore:
+    path: Packages/OVCore
 
 schemes:
   OpenVision:

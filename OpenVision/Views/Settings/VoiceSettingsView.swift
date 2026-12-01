@@ -128,7 +128,7 @@ struct VoiceSettingsView: View {
             // TTS Voice Section
             Section {
                 Picker("Speech Engine", selection: $settingsManager.settings.ttsEngine) {
-                    ForEach(TTSEngineType.allCases) { engine in
+                    ForEach(TTSEngineType.visibleCases) { engine in
                         Text(engine.displayName).tag(engine)
                     }
                 }

@@ -69,3 +69,17 @@ fabric.properties
 
 # Claude Code
 .claude/
+
+# OpenVision OC
+# Exported diagnostics logs stay on your machine (docs/fork/PLAN.md section 13).
+diagnostics/
+# Commit the resolved package pins (PLAN.md section 12's pin gate): re-include only the app's
+# Package.resolved inside the generated project, and OVCore's.
+!OpenVision.xcodeproj/project.xcworkspace/
+OpenVision.xcodeproj/project.xcworkspace/*
+!OpenVision.xcodeproj/project.xcworkspace/xcshareddata/
+OpenVision.xcodeproj/project.xcworkspace/xcshareddata/*
+!OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+!Packages/OVCore/Package.resolved

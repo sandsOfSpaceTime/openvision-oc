@@ -1,0 +1,37 @@
+# Device tests
+
+The checklist from `docs/fork/PLAN.md` section 12 (layer 5). Run it on the iPhone 14 with the
+glasses for each build that changes voice, glasses or gateway code, and run the full list before
+a phase is called done. Record every run in the log below. A failed test becomes the first task
+of the next session, together with the exported diagnostics log (`diagnostics/`, ignored by git).
+
+## Checklist
+
+| # | Test | How | Pass when |
+| --- | --- | --- | --- |
+| D1 | Install | Install from TestFlight, open About | Version, build number and commit shown |
+| D2 | Pair | Fresh install, pair, approve on the VPS | Connected within 10 s of approval; `openclaw devices list` shows OpenVision OC with `operator.read` and `operator.write` only |
+| D3 | Restart and update | Force-quit and reopen; later, install the next build | Connects without pairing again |
+| D4 | Revoke | Revoke the device on the VPS | Within a minute the app stops retrying and asks you to pair again |
+| D5 | Audio route | Glasses on, start Pocket mode | The glasses show as the input on screen; earcons play in the glasses |
+| D6 | Wake word | "Hey Jarvis, what time is it?" 10 times, phone unlocked | At least 9 of 10 trigger, and the reply plays in the glasses |
+| D7 | Latency | 10 short questions; read the timings in Diagnostics | Median from end of speech to first audio is 4 s or less |
+| D8 | Pocket mode | Phone locked in a pocket; ask something every 5 minutes for 30 minutes | Every request answered |
+| D9 | False wakes | One hour of normal conversation or a podcast while armed | 1 false wake or fewer on the Diagnostics counter |
+| D10 | Barge-in | Ask for a long answer, then talk over it | Playback stops within about half a second; the new request runs; the old run shows as aborted |
+| D11 | Follow-up | Ask, then ask again within 6 s without the wake phrase | The second question is handled |
+| D12 | Photo | "Hey Jarvis, what am I looking at?" | "Taking a photo" plays first; the answer describes the scene; the camera LED is on only briefly |
+| D13 | Network drop | Airplane mode for 10 s in the middle of a reply | The reply completes after reconnecting, with no duplicate run in OpenClaw |
+| D14 | Interruptions | A phone call, Siri, then "Hey Meta", each while armed | After each, either "listening again" and the wake word works, or within a few seconds a "Tap to resume" notification that restores listening when tapped; record which |
+| D15 | Glasses off and on | Take the glasses off, then put them back on | Listening pauses, then resumes |
+| D16 | Dashboard | "What's on today?", "Start a timer on MoonShot", "Undo that" | The brief is spoken; the timer appears in the dashboard, then disappears |
+| D17 | Confirmation | Ask the agent to send a message to someone | It asks for a spoken yes before sending |
+| D18 | Network and telemetry | Turn on [App Privacy Report](https://support.apple.com/102188) (Settings → Privacy & Security), use the app for a day | The app's network activity shows only your tailnet host and any model download you started; no Meta domains |
+| D19 | Battery | One hour of Pocket mode from full charge | Phone and glasses percentage used, recorded in section 14 |
+| D20 | Forget everything | Tap it and reopen the app | First-run screen and pairing needed; then remove the old device on the VPS |
+
+## Run log
+
+| Build | Date | Tests run | Result | Notes |
+| --- | --- | --- | --- | --- |
+| — | — | — | — | No installable build yet: TestFlight uploads start in session 1.2 |

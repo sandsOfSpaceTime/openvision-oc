@@ -14,7 +14,7 @@ struct AIBackendSettingsView: View {
         Form {
             // Backend Selection
             Section {
-                ForEach(AIBackendType.allCases, id: \.self) { backend in
+                ForEach(AIBackendType.visibleCases, id: \.self) { backend in
                     Button {
                         settingsManager.settings.aiBackend = backend
                     } label: {
@@ -43,7 +43,9 @@ struct AIBackendSettingsView: View {
             } header: {
                 Text("Choose Your AI")
             } footer: {
-                Text("OpenClaw offers more tools and privacy. Gemini Live has lower latency.")
+                Text(OCBuild.hidesBackends
+                     ? "This build offers OpenClaw only; the other backends are hidden."
+                     : "OpenClaw offers more tools and privacy. Gemini Live has lower latency.")
             }
 
             // Backend Configuration Links
@@ -58,6 +60,9 @@ struct AIBackendSettingsView: View {
                     }
                 }
 
+                // OpenVision OC: the other backends' settings are hidden with OC_HIDE_BACKENDS.
+                // Upstream's lines inside keep their indentation so the fork's diff stays small.
+                if !OCBuild.hidesBackends {
                 NavigationLink {
                     GeminiSettingsView()
                 } label: {
@@ -117,6 +122,7 @@ struct AIBackendSettingsView: View {
                         configurationBadge(configured: settingsManager.settings.isLocalGemmaConfigured)
                     }
                 }
+                } // OpenVision OC: end of the hidden backends
             } header: {
                 Text("Configuration")
             }

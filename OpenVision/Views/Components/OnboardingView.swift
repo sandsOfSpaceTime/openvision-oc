@@ -272,8 +272,10 @@ private struct SetupPage: View {
             VStack(spacing: 20) {
                 SetupStep(
                     number: 1,
-                    title: "Choose AI Backend",
-                    description: "OpenClaw for tools & tasks, or Gemini Live for conversation"
+                    title: OCBuild.hidesBackends ? "Connect OpenClaw" : "Choose AI Backend",
+                    description: OCBuild.hidesBackends
+                        ? "Your OpenClaw agent handles questions, tools and tasks"
+                        : "OpenClaw for tools & tasks, or Gemini Live for conversation"
                 )
 
                 SetupStep(
