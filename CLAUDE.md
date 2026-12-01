@@ -5,6 +5,8 @@ end for my OpenClaw agent, on Ray-Ban Meta Gen 2 glasses and an iPhone 14.
 The plan is docs/fork/PLAN.md. Read the sections a task names before
 changing code.
 
+This repo is a public GitHub fork: everything pushed to it is published.
+
 ## Never
 - Commit secrets, tokens, keys, Serve URLs, tailnet names, IP addresses or
   device ids. Config.xcconfig and Config.swift are gitignored; CI writes them.
@@ -17,6 +19,7 @@ changing code.
   print in new code, or log transcripts, URLs or ids without privacy: .private.
 - Copy code from Avenkin.
 - Open pull requests or issues on rayl15/OpenVision; everything targets my fork.
+- Push to main or merge pull requests. I review and merge every PR.
 
 ## Where code goes
 - New app code: OpenVision/OC/. Pure logic: Packages/OVCore (swift-crypto,
