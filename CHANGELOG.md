@@ -15,6 +15,7 @@ follow from `[Unreleased]` on.
 #### Changed
 - The Xcode project check, the device build and the simulator tests are one macOS job instead of three, so a CI run waits for one macOS runner, not three. They run in that order, and each still runs when an earlier one fails
 - Pull requests that change only Markdown, `docs/` or OVCore code skip the macOS job (OVCore's tests still run on Linux); pushes to `main` always run it
+- CI skips two timing-sensitive `CloudTTSFallbackTests` that cover the hidden Grok/OpenAI cloud-voice fallback
 
 ### Session 1.1 · Fork hygiene, OVCore and CI (2026-12-01)
 

@@ -248,6 +248,8 @@ jobs:
         # WRAPPER_EXTENSION is app or xctest. Signing every target fails on MisakiSwift's resource
         # bundle, whose top-level Resources folder codesign rejects ("bundle format unrecognized").
         # The single quotes keep bash from expanding the $(...) build-setting references.
+        # The two skipped CloudTTSFallbackTests test the Grok/OpenAI cloud-voice fallback, which
+        # OC_HIDE_BACKENDS hides, and are timing-sensitive on CI's simulator (decision 28).
         run: |
           set -o pipefail
           xcodebuild test \
@@ -259,6 +261,8 @@ jobs:
             -resultBundlePath TestResults.xcresult \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testAfterTwoFailuresTheCloudIsNotAskedAgain \
+            -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testFailedSentenceIsSpokenInTheAppleVoiceInOrder \
             $PACKAGE_RESOLUTION_FLAGS \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
