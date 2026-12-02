@@ -9,13 +9,17 @@ name: CI
 # Standard GitHub-hosted macOS runners are free for public repositories. Keep this on the
 # plain `macos-*` labels — "larger" runners are billed even for public repos.
 #
-# OpenVision OC (session 1.1) adds, per docs/fork/PLAN.md sections 4 and 12:
-#   project  - the committed OpenVision.xcodeproj and package pins match project.yml
-#   test     - OpenVisionTests on the iOS simulator
+# OpenVision OC adds, per docs/fork/PLAN.md sections 4 and 12:
+#   macos    - everything that needs a Mac, in one job, so a run waits for one scarce macOS runner
+#              instead of three (decision 26). In order: the committed OpenVision.xcodeproj and
+#              package pins match project.yml; the device build above; OpenVisionTests on the iOS
+#              simulator. It regenerates the project from project.yml first
+#              (.github/actions/xcode-project).
+#   changes  - skips the macos job for pull requests that change only Markdown, docs/ or OVCore
+#              code (decision 27). Pushes to main always run it.
 #   lint     - SwiftLint on the fork's own code (OpenVision/OC, Packages/OVCore)
 #   pins     - every package and action pinned exactly
 #   secrets  - gitleaks on the fork's own commits and the current files
-# Every macOS job regenerates the project from project.yml first (.github/actions/xcode-project).
 # Every action is pinned to a full commit SHA.
 
 on:
@@ -37,23 +41,85 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
 jobs:
-  project:
-    name: Xcode project matches project.yml
+  changes:
+    name: Does this need the macOS job?
+    # Decision 27. GitHub can't filter a single job by path, and the workflow's own paths filters
+    # would skip lint, pins and secrets too, so this job decides for the macos job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.decide.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2 # the pull request's merge commit and its two parents
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then
+            echo "A $EVENT event always runs the macOS job."
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # HEAD is the pull request merged into its base branch and HEAD^1 is that base, so this
+          # lists what merging the pull request changes. --no-renames lists a moved file at its old
+          # path too: a file moved from OpenVision/ to docs/ still changes the app.
+          git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          macos=$(.github/scripts/needs_macos.sh < "$RUNNER_TEMP/changed")
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: Xcode project, device build, simulator tests
+    needs: changes
+    # Runs unless the changes job found only docs.
+    if: needs.changes.outputs.macos != 'false'
     runs-on: macos-26
-    timeout-minutes: 30
+    # In session 1.1, cold runs took about 10 minutes for the device build and 20 for the tests.
+    timeout-minutes: 120
+    env:
+      # iPhone 17 on iOS 26.5, the newest simulator runtime the image installs for Xcode 26.6.
+      SIMULATOR: platform=iOS Simulator,name=iPhone 17,OS=26.5
+    # The project, build and test jobs became steps of this one job, so a run waits for one macOS
+    # runner instead of three (decision 26). They run in that order, and each runs even when an
+    # earlier one failed, as when they were separate jobs; the job fails if any of them failed.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Cache Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The caches are restored here and saved further down as soon as what they hold is known to
+      # be good, so a stale project or a failing test doesn't throw them away (actions/cache saves
+      # only at the end of a job that passed).
+      - name: Restore Swift packages
+        # The MLX, Kokoro and Meta DAT checkouts are the slow part of a cold build.
+        id: spm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
-      - uses: ./.github/actions/xcode-project
+      - name: Restore DerivedData
+        # One folder for both builds; Xcode keeps the device and simulator products apart in it.
+        id: deriveddata-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData
+          key: deriveddata-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: deriveddata-${{ runner.os }}-
+
+      - name: Prepare the Xcode project
+        id: prepare
+        uses: ./.github/actions/xcode-project
+
+      # 1. The committed OpenVision.xcodeproj and package pins match project.yml.
 
       - name: Resolve packages
+        id: resolve
         # Xcode keeps the app's Package.resolved in the project's own workspace (XcodeGen leaves it
         # there when it regenerates). xcodebuild updates an out-of-date Package.resolved but never
         # creates a missing one, so when none is committed it starts from an empty one, with no
@@ -105,37 +171,42 @@ jobs:
             OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           if-no-files-found: error
 
-  build:
-    name: Build app + tests (iOS device, unsigned)
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache Swift packages
-        # The MLX, Kokoro and Meta DAT checkouts are the slow part of a cold build.
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Save Swift packages
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.spm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
-          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
+          key: ${{ steps.spm-cache.outputs.cache-primary-key }}
 
-      - name: Cache DerivedData
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: DerivedData
-          key: deriveddata-device-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: deriveddata-device-${{ runner.os }}-
+      # 2. The app and its tests build for an iOS device, unsigned. From here on, each step names
+      #    the step it needs, so a failed project check doesn't stop the build or the tests.
 
-      - uses: ./.github/actions/xcode-project
+      - name: Start booting the simulator for the tests
+        id: boot
+        # A freshly booted simulator spends its first minutes on background work, which starves
+        # its audio (CoreAudio logs "skipping cycle due to overload"). CloudTTSFallbackTests play
+        # real audio and run first, so boot it now and let that work finish during the builds.
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-26-5")) | .value[] | select(.name == "iPhone 17") | .udid' \
+            | head -n 1)
+          [ -n "$udid" ] || { echo "::error::No iPhone 17 simulator on iOS 26.5"; exit 1; }
+          echo "Booting iPhone 17, iOS 26.5"
+          xcrun simctl boot "$udid"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
 
       - name: Show toolchain
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
 
       - name: Build for testing
+        id: build
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         # mlx-swift ships a build plugin (CudaBuild) and mlx-swift-lm uses Swift macros; Xcode
         # refuses both until a human approves them, which is what the two -skip flags do here.
         run: |
@@ -156,53 +227,23 @@ jobs:
           | xcbeautify --renderer github-actions
 
       - name: Upload build log on failure
-        if: failure()
+        if: ${{ !cancelled() && steps.build.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xcodebuild-logs-device
           path: DerivedData/Logs/Build/*.xcactivitylog
           if-no-files-found: ignore
 
-  test:
-    name: Unit tests (iOS simulator)
-    runs-on: macos-26
-    timeout-minutes: 90
-    env:
-      # iPhone 17 on iOS 26.5, the newest simulator runtime the image installs for Xcode 26.6.
-      SIMULATOR: platform=iOS Simulator,name=iPhone 17,OS=26.5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 3. OpenVisionTests on the iOS simulator.
 
-      - name: Cache Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .spm
-          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
-
-      - name: Cache DerivedData
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: DerivedData
-          key: deriveddata-simulator-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: deriveddata-simulator-${{ runner.os }}-
-
-      - name: Boot the simulator before the build
-        # A freshly booted simulator spends its first minutes on background work, which starves
-        # its audio (CoreAudio logs "skipping cycle due to overload"). CloudTTSFallbackTests play
-        # real audio and run first, so boot now and let that work finish during the build.
-        run: |
-          set -euo pipefail
-          udid=$(xcrun simctl list devices available --json \
-            | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-26-5")) | .value[] | select(.name == "iPhone 17") | .udid' \
-            | head -n 1)
-          [ -n "$udid" ] || { echo "::error::No iPhone 17 simulator on iOS 26.5"; exit 1; }
-          echo "Booting iPhone 17, iOS 26.5"
-          xcrun simctl bootstatus "$udid" -b
-
-      - uses: ./.github/actions/xcode-project
+      - name: Wait for the simulator to finish booting
+        id: booted
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID"
 
       - name: Test on the simulator
+        id: test
+        if: ${{ !cancelled() && steps.booted.outcome == 'success' }}
         # The app and its test bundle are signed ad hoc ("Sign to Run Locally": no team,
         # certificate or profile) so the app gets its entitlements. Unsigned, the simulator's
         # Keychain refuses it (-34018, errSecMissingEntitlement) and testKeychainRoundTrip fails;
@@ -233,7 +274,7 @@ jobs:
           | xcbeautify --renderer github-actions
 
       - name: Upload test results on failure
-        if: failure()
+        if: ${{ !cancelled() && steps.test.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
@@ -241,6 +282,14 @@ jobs:
             TestResults.xcresult
             DerivedData/Logs/Build/*.xcactivitylog
           if-no-files-found: ignore
+
+      - name: Save DerivedData
+        # Only once both builds and the tests passed, so a broken build is never cached.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.test.outcome == 'success' && steps.deriveddata-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData
+          key: ${{ steps.deriveddata-cache.outputs.cache-primary-key }}
 
   lint:
     name: SwiftLint (OpenVision/OC, Packages/OVCore)
