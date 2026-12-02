@@ -54,37 +54,37 @@ jobs:
       - uses: ./.github/actions/xcode-project
 
       - name: Resolve packages
-        # Xcode keeps the app's Package.resolved in the project's own workspace. SwiftPM creates
-        # only the file's immediate folder, and XcodeGen doesn't create xcshareddata, so without
-        # the mkdir a fresh checkout gets no Package.resolved at all.
+        # Xcode keeps the app's Package.resolved in the project's own workspace (XcodeGen leaves it
+        # there when it regenerates). xcodebuild updates an out-of-date Package.resolved but never
+        # creates a missing one, so when none is committed it starts from an empty one, with no
+        # pins, for Xcode to fill in. The next step fails if Xcode didn't.
         env:
           RESOLVED: OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
         run: |
           set -o pipefail
-          mkdir -p "$(dirname "$RESOLVED")"
+          if [ ! -f "$RESOLVED" ]; then
+            mkdir -p "$(dirname "$RESOLVED")"
+            printf '{\n  "pins" : [\n\n  ],\n  "version" : 2\n}\n' > "$RESOLVED"
+          fi
           xcodebuild -resolvePackageDependencies \
             -project OpenVision.xcodeproj \
             -scheme OpenVision \
             -clonedSourcePackagesDirPath .spm \
           | xcbeautify --renderer github-actions
-          if [ ! -f "$RESOLVED" ]; then
-            echo "Package.resolved files outside package checkouts:"
-            find . -name Package.resolved -not -path './.spm/checkouts/*' -not -path './.git/*' -print
-          fi
 
       - name: Check the committed project is up to date
         id: check
         env:
           RESOLVED: OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
         run: |
-          if [ -f "$RESOLVED" ]; then
-            echo "Resolved package pins:"
-            jq -r '.pins[] | "  \(.identity) \(.state.version // "-") \(.state.revision)"' "$RESOLVED"
-          else
-            echo "::error::xcodebuild didn't write $RESOLVED, so there are no package pins to commit."
+          if [ "$(jq '.pins | length' "$RESOLVED" 2>/dev/null || echo 0)" -eq 0 ]; then
+            echo "::error::xcodebuild left no package pins in $RESOLVED."
+            exit 1
           fi
+          echo "Resolved package pins:"
+          jq -r '.pins[] | "  \(.identity) \(.state.version // "-") \(.state.revision)"' "$RESOLVED"
           changes=$(git status --porcelain --untracked-files=all -- OpenVision.xcodeproj)
-          if [ -z "$changes" ] && [ -f "$RESOLVED" ]; then
+          if [ -z "$changes" ]; then
             echo "OpenVision.xcodeproj matches project.yml and the committed pins."
             exit 0
           fi
