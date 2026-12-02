@@ -1,6 +1,6 @@
 name: Prepare the Xcode project
 description: >-
-  OpenVision OC: the setup every macOS job in ci.yml shares. Copies the example config files,
+  OpenVision OC: the setup for ci.yml's macOS job. Copies the example config files,
   installs a pinned XcodeGen and regenerates OpenVision.xcodeproj from project.yml (there's no
   Mac in the loop, so CI builds what project.yml says), installs the Metal toolchain if it's
   missing, and sets PACKAGE_RESOLUTION_FLAGS so builds use only the committed package pins.
