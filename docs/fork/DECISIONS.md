@@ -41,6 +41,9 @@ a row to the decisions table for every decision a session takes.
 | 18 | gitleaks scans only the fork's own commits (`upstream-main..HEAD`) and the current files, with extra rules for tailnet names, Tailscale addresses and Meta client tokens | rayl15's history can't be changed, so findings there would block CI for good. Update `upstream-main` before merging upstream into `main`, or upstream's new commits count as the fork's | — |
 | 19 | Every GitHub Action is pinned to a commit SHA, container images by digest, and CI tools (XcodeGen, gitleaks, SwiftLint) by version and checksum | Section 10's supply-chain row; CLAUDE.md's "never float a version" | — |
 | 20 | SwiftLint, the pin check and gitleaks run as Linux jobs inside `ci.yml` | Faster and cheaper than macOS, and SwiftLint isn't on the macOS image | — |
+| 21 | The packages upstream left floating are pinned at what they resolve to on 2026-12-02: FluidAudio 0.18.5, swift-huggingface 0.13.0 and swift-transformers 1.4.0 (the newest in upstream's `from:` ranges), and mlx-swift at the head of its `v0.31.6_prism` branch | No manifest in the package graph caps them lower (Swift 6 manifest variants included), so these are what SwiftPM picks. Upstream's CI still builds FluidAudio 0.18.3 from a stale package cache; 0.18.4 and 0.18.5 change none of the VAD code the app uses | A pin is bumped on purpose, in its own commit |
+| 22 | OVCore pins swift-crypto 4.5.2, the newest 4.x, not 5.x | OVCore is linked into the app, so one swift-crypto must satisfy it and the app's swift-transformers 1.4.0 and swift-huggingface 0.13.0, which accept only versions below 5.0.0. 4.5.2 is also what the app resolves without OVCore | Both accept swift-crypto 5 |
+| 23 | Simulator tests are signed ad hoc (`CODE_SIGN_IDENTITY=-`, no team), not unsigned like the device build | An unsigned app has no entitlements, so the simulator's Keychain refuses it (-34018) and `testKeychainRoundTrip` fails | — |
 
 ## Open questions
 

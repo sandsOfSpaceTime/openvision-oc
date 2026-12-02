@@ -21,7 +21,7 @@ follow from `[Unreleased]` on.
 - `OC_HIDE_BACKENDS`, on by default, shows only OpenClaw. The other backends' settings, the Grok and OpenAI cloud voices and the onboarding backend card are hidden; their code stays
 
 #### Added
-- `Packages/OVCore`: the fork's pure-Swift logic on swift-crypto 5.2.0, linked into the app, with its first test
+- `Packages/OVCore`: the fork's pure-Swift logic on swift-crypto 4.5.2, linked into the app, with its first test
 - CI: the Xcode project regenerated from `project.yml` and checked, unit tests on the iOS simulator, SwiftLint for `OpenVision/OC` and OVCore, a pin check, gitleaks, OVCore tests on Linux (`core-tests.yml`), package and DerivedData caches, and the Metal toolchain when it's missing
 - `docs/fork/DEVICE-TESTS.md`, `docs/fork/DECISIONS.md` and `THIRD_PARTY_NOTICES.md`
 

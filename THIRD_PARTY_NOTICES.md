@@ -14,7 +14,7 @@ and its copyright line:
 ## swift-crypto
 
 <https://github.com/apple/swift-crypto>, Apache License 2.0. `Packages/OVCore` depends on it
-(version 5.2.0, its `Crypto` library). Its NOTICE file says:
+(version 4.5.2, its `Crypto` library). Its NOTICE file says:
 
 > The SwiftCrypto Project
 >

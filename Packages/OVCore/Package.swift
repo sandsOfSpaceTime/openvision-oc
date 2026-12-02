@@ -15,7 +15,9 @@ let package = Package(
         .library(name: "OVCore", targets: ["OVCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.2.0"),
+        // 4.5.2, the newest 4.x, not 5.x: OVCore is linked into the app, whose swift-transformers
+        // 1.4.0 and swift-huggingface 0.13.0 accept swift-crypto only below 5.0.0.
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.5.2"),
     ],
     targets: [
         .target(

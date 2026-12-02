@@ -175,6 +175,10 @@ jobs:
       - uses: ./.github/actions/xcode-project
 
       - name: Test on the simulator
+        # Signed ad hoc ("Sign to Run Locally": no team, certificate or profile) rather than
+        # unsigned, so the app keeps its entitlements: unsigned, the simulator's Keychain refuses
+        # it (-34018, errSecMissingEntitlement) and testKeychainRoundTrip fails.
+        # ENTITLEMENTS_REQUIRED makes Xcode add the application-identifier the Keychain needs.
         run: |
           set -o pipefail
           xcodebuild test \
@@ -187,7 +191,9 @@ jobs:
             -skipPackagePluginValidation \
             -skipMacroValidation \
             $PACKAGE_RESOLUTION_FLAGS \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            ENTITLEMENTS_REQUIRED=YES \
             DEVELOPMENT_TEAM= \
           | xcbeautify --renderer github-actions
 
