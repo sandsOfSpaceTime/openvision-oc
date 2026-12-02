@@ -54,6 +54,11 @@ jobs:
       - uses: ./.github/actions/xcode-project
 
       - name: Resolve packages
+        # Xcode keeps the app's Package.resolved in the project's own workspace. If resolving
+        # through the project leaves none there, resolve once more through that workspace, and
+        # list every Package.resolved in the tree so the log shows where Xcode put it.
+        env:
+          RESOLVED: OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
         run: |
           set -o pipefail
           xcodebuild -resolvePackageDependencies \
@@ -61,15 +66,30 @@ jobs:
             -scheme OpenVision \
             -clonedSourcePackagesDirPath .spm \
           | xcbeautify --renderer github-actions
+          if [ ! -f "$RESOLVED" ]; then
+            echo "::warning::Resolving through the project wrote no $RESOLVED; trying its workspace."
+            xcodebuild -resolvePackageDependencies \
+              -workspace OpenVision.xcodeproj/project.xcworkspace \
+              -scheme OpenVision \
+              -clonedSourcePackagesDirPath .spm \
+            | xcbeautify --renderer github-actions
+          fi
+          echo "Package.resolved files outside package checkouts:"
+          find . -name Package.resolved -not -path './.spm/checkouts/*' -not -path './.git/*' -print
 
       - name: Check the committed project is up to date
         id: check
+        env:
+          RESOLVED: OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
         run: |
-          resolved=OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          echo "Resolved package pins:"
-          jq -r '.pins[] | "  \(.identity) \(.state.version // "-") \(.state.revision)"' "$resolved"
+          if [ -f "$RESOLVED" ]; then
+            echo "Resolved package pins:"
+            jq -r '.pins[] | "  \(.identity) \(.state.version // "-") \(.state.revision)"' "$RESOLVED"
+          else
+            echo "::error::xcodebuild didn't write $RESOLVED, so there are no package pins to commit."
+          fi
           changes=$(git status --porcelain --untracked-files=all -- OpenVision.xcodeproj)
-          if [ -z "$changes" ]; then
+          if [ -z "$changes" ] && [ -f "$RESOLVED" ]; then
             echo "OpenVision.xcodeproj matches project.yml and the committed pins."
             exit 0
           fi
@@ -175,10 +195,14 @@ jobs:
       - uses: ./.github/actions/xcode-project
 
       - name: Test on the simulator
-        # Signed ad hoc ("Sign to Run Locally": no team, certificate or profile) rather than
-        # unsigned, so the app keeps its entitlements: unsigned, the simulator's Keychain refuses
-        # it (-34018, errSecMissingEntitlement) and testKeychainRoundTrip fails.
+        # The app and its test bundle are signed ad hoc ("Sign to Run Locally": no team,
+        # certificate or profile) so the app gets its entitlements. Unsigned, the simulator's
+        # Keychain refuses it (-34018, errSecMissingEntitlement) and testKeychainRoundTrip fails;
         # ENTITLEMENTS_REQUIRED makes Xcode add the application-identifier the Keychain needs.
+        # Package targets stay unsigned, as SwiftPM sets them up: both settings are YES only where
+        # WRAPPER_EXTENSION is app or xctest. Signing every target fails on MisakiSwift's resource
+        # bundle, whose top-level Resources folder codesign rejects ("bundle format unrecognized").
+        # The single quotes keep bash from expanding the $(...) build-setting references.
         run: |
           set -o pipefail
           xcodebuild test \
@@ -193,7 +217,10 @@ jobs:
             $PACKAGE_RESOLUTION_FLAGS \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
-            ENTITLEMENTS_REQUIRED=YES \
+            'CODE_SIGNING_ALLOWED=$(OC_SIM_SIGN_$(WRAPPER_EXTENSION))' \
+            'ENTITLEMENTS_REQUIRED=$(OC_SIM_SIGN_$(WRAPPER_EXTENSION))' \
+            OC_SIM_SIGN_app=YES \
+            OC_SIM_SIGN_xctest=YES \
             DEVELOPMENT_TEAM= \
           | xcbeautify --renderer github-actions
 
