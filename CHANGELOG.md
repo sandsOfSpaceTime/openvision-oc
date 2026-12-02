@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 2.1 · Protocol core in OVCore (2026-12-02)
+
+#### Changed
+- `THIRD_PARTY_NOTICES.md` lists the OpenClaw files ported into OVCore, with OpenClaw's MIT licence
+
+#### Added
+- OVCore's protocol core for OpenClaw 2026.11.3's gateway (protocol 4), with no socket or app code yet: the Ed25519 device identity, the signed v3 connect payload and section 6's connect params; models for connect.challenge, hello-ok, gateway errors, chat.send with photo attachments, chat events, chat.history with the in-flight run, and chat.abort; a chat-stream reducer; reconnect backoff; and what the app does for each connect error
+- Golden vectors from Node's own crypto (`Packages/OVCore/Tests/Vectors/make-vectors.mjs`, with the published RFC 8032 test key), frames written by hand from the 2026.11.3 schemas, and the layer-1 tests from PLAN.md section 12 for these parts
+- Decisions 29 to 40 in `docs/fork/DECISIONS.md`
+
 ### CI · One macOS job (2026-12-02)
 
 #### Changed
