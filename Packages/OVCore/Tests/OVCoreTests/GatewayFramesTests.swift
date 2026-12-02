@@ -45,19 +45,20 @@ struct GatewayFramesTests {
         let frames = try Fixtures.decode([ResponseFrame<HelloOk>].self, from: "frames/connect-errors.json")
         #expect(frames.allSatisfy { !$0.isOk && $0.payload == nil })
         let errors = frames.compactMap(\.error)
-        try #require(errors.count == 5)
+        try #require(errors.count == 6)
         #expect(errors.map(\.details?.code) == [
-            .pairingRequired, .authTokenMismatch, .authRateLimited, .operatorAccessDenied, nil
+            .pairingRequired, .authTokenMismatch, .authDeviceTokenMismatch, .authRateLimited, .operatorAccessDenied, nil
         ])
         #expect(errors[0].code == "NOT_PAIRED")
         #expect(errors[0].details?.requestId == "test-request-1")
         #expect(errors[0].details?.reason == "not-paired")
         #expect(errors[0].details?.pauseReconnect == nil)
         #expect(errors[1].details?.recommendedNextStep == "retry_with_device_token")
-        #expect(errors[2].retryable == true)
-        #expect(errors[2].retryAfterMs == 60_000)
-        #expect(errors[3].code == "FORBIDDEN")
-        #expect(errors[4].retryAfterMs == 2_000)
+        #expect(errors[2].details?.recommendedNextStep == "update_auth_credentials")
+        #expect(errors[3].retryable == true)
+        #expect(errors[3].retryAfterMs == 60_000)
+        #expect(errors[4].code == "FORBIDDEN")
+        #expect(errors[5].retryAfterMs == 2_000)
     }
 
     @Test("Error details read leniently: a new code, fields of the wrong type, details that aren't an object")

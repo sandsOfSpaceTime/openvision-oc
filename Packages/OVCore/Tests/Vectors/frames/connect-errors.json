@@ -36,6 +36,20 @@
     "ok": false,
     "error": {
       "code": "INVALID_REQUEST",
+      "message": "unauthorized: device token mismatch (rotate/reissue device token)",
+      "details": {
+        "code": "AUTH_DEVICE_TOKEN_MISMATCH",
+        "canRetryWithDeviceToken": false,
+        "recommendedNextStep": "update_auth_credentials"
+      }
+    }
+  },
+  {
+    "type": "res",
+    "id": "connect-1",
+    "ok": false,
+    "error": {
+      "code": "INVALID_REQUEST",
       "message": "unauthorized: too many failed authentication attempts (retry later)",
       "retryable": true,
       "retryAfterMs": 60000,

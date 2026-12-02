@@ -77,12 +77,17 @@ public struct ConnectParams: Encodable, Sendable, Equatable {
         }
     }
 
-    /// `auth.token`: the shared gateway token while pairing, then the device token.
+    /// The connect's credential: the shared gateway token in `token` while pairing, then the
+    /// device token in `deviceToken`, where OpenClaw's gateway client sends a stored one.
     public struct Auth: Encodable, Sendable, Equatable {
+        /// The shared gateway token. Sent only while pairing, and never stored.
         public var token: String?
+        /// The device token from hello-ok, sent on every connect after pairing.
+        public var deviceToken: String?
 
-        public init(token: String?) {
+        public init(token: String? = nil, deviceToken: String? = nil) {
             self.token = token
+            self.deviceToken = deviceToken
         }
     }
 
@@ -165,7 +170,7 @@ public struct HelloOk: Decodable, Sendable, Equatable {
 
 extension ConnectParams.Auth: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
-        "Auth(token: \(token == nil ? "nil" : "<redacted>"))"
+        "Auth(token: \(Self.redacted(token)), deviceToken: \(Self.redacted(deviceToken)))"
     }
 
     public var debugDescription: String {
@@ -173,7 +178,15 @@ extension ConnectParams.Auth: CustomStringConvertible, CustomDebugStringConverti
     }
 
     public var customMirror: Mirror {
-        Mirror(self, children: ["token": token == nil ? "nil" : "<redacted>"], displayStyle: .struct)
+        Mirror(
+            self,
+            children: ["token": Self.redacted(token), "deviceToken": Self.redacted(deviceToken)],
+            displayStyle: .struct
+        )
+    }
+
+    private static func redacted(_ value: String?) -> String {
+        value == nil ? "nil" : "<redacted>"
     }
 }
 

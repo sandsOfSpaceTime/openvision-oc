@@ -41,7 +41,7 @@ names its sources in its header:
 | `Packages/OVCore` file | Ported from |
 | --- | --- |
 | `Sources/OVCore/Base64URL.swift`, `DeviceIdentity.swift` | OpenClawKit's `DeviceIdentity.swift` |
-| `Sources/OVCore/DeviceAuthPayload.swift` | OpenClawKit's `DeviceAuthPayload.swift`; `packages/gateway-client/src/device-auth.ts` |
+| `Sources/OVCore/DeviceAuthPayload.swift` | OpenClawKit's `DeviceAuthPayload.swift`; `packages/gateway-client/src/device-auth.ts` and `connect-auth.ts` |
 | `Sources/OVCore/ConnectModels.swift`, `GatewayFrames.swift` | `packages/gateway-protocol/src/schema/frames.ts` |
 | `Sources/OVCore/GatewayError.swift` | `packages/gateway-protocol/src/connect-error-details.ts` and `schema/frames.ts` |
 | `Sources/OVCore/ChatModels.swift` | `packages/gateway-protocol/src/schema/logs-chat.ts`, `src/gateway/chat-inflight-snapshot.ts`; message text read as OpenClawKit's `GatewayLiveTextProjection.swift` and `packages/gateway-client/src/run-recovery-text.ts` read it |

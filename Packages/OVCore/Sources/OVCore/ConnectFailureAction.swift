@@ -4,21 +4,11 @@
 // pause lists in OpenClaw 2026.11.3, packages/gateway-client/src/reconnect-policy.ts and
 // OpenClawKit's GatewayErrors.swift (MIT; see THIRD_PARTY_NOTICES.md).
 
-/// Which token the failed connect sent in `auth.token`. It decides what `AUTH_TOKEN_MISMATCH`
-/// means: the gateway reports a wrong device token with the shared token's code when the device
-/// token travels in `auth.token`, as section 6 sends it.
-public enum SentAuthToken: Sendable, Equatable {
-    /// The shared gateway token you entered to pair. Pairing again can't fix it if it's wrong.
-    case gatewayToken
-    /// The device token the gateway issued at pairing.
-    case deviceToken
-}
-
 /// Why the app stopped connecting until you act.
 public enum ConnectStopReason: String, Sendable, Equatable, CaseIterable {
-    /// `AUTH_TOKEN_MISMATCH` after sending the shared gateway token: the token you entered is wrong.
+    /// `AUTH_TOKEN_MISMATCH`: the shared gateway token you entered to pair is wrong.
     case gatewayTokenWrong
-    /// `AUTH_TOKEN_MISSING`: the gateway wants its token, and none was sent.
+    /// `AUTH_TOKEN_MISSING`: the gateway wants its shared token, and the connect sent no token.
     case gatewayTokenMissing
     /// `PAIRING_REJECTED`: someone rejected this device on the gateway.
     case rejected
@@ -54,6 +44,7 @@ public enum ConnectFailureAction: Sendable, Equatable {
     ]
 
     private static let stopReasons: [ConnectErrorCode: ConnectStopReason] = [
+        .authTokenMismatch: .gatewayTokenWrong,
         .authTokenMissing: .gatewayTokenMissing,
         .pairingRejected: .rejected,
         .operatorAccessDenied: .accessDenied,
@@ -73,8 +64,13 @@ public enum ConnectFailureAction: Sendable, Equatable {
         .deviceIdentityRequired: .unsupportedGatewayAuth
     ]
 
-    /// The action for `error`, which a connect that sent `sentToken` in `auth.token` got back.
-    public init(error: GatewayErrorShape, sentToken: SentAuthToken) {
+    /// The action for `error`, the reply to a failed connect.
+    ///
+    /// The shared gateway token travels in `auth.token` and the device token in
+    /// `auth.deviceToken`, so the codes can't be confused: `AUTH_TOKEN_MISMATCH` and
+    /// `AUTH_TOKEN_MISSING` are about the shared token, and a wrong device token gets
+    /// `AUTH_DEVICE_TOKEN_MISMATCH`.
+    public init(error: GatewayErrorShape) {
         guard let details = error.details, let code = details.code else {
             self = .retry(retryAfterMs: error.retryAfterMs)
             return
@@ -82,8 +78,6 @@ public enum ConnectFailureAction: Sendable, Equatable {
         if code == .pairingRequired {
             let advisesRetry = details.recommendedNextStep == "wait_then_retry" || details.pauseReconnect == false
             self = .waitForApproval(requestId: details.requestId, gatewayAdvisesRetry: advisesRetry)
-        } else if code == .authTokenMismatch {
-            self = sentToken == .gatewayToken ? .stop(.gatewayTokenWrong) : .pairAgain
         } else if Self.pairAgainCodes.contains(code) {
             self = .pairAgain
         } else if let reason = Self.stopReasons[code] {
