@@ -54,28 +54,23 @@ jobs:
       - uses: ./.github/actions/xcode-project
 
       - name: Resolve packages
-        # Xcode keeps the app's Package.resolved in the project's own workspace. If resolving
-        # through the project leaves none there, resolve once more through that workspace, and
-        # list every Package.resolved in the tree so the log shows where Xcode put it.
+        # Xcode keeps the app's Package.resolved in the project's own workspace. SwiftPM creates
+        # only the file's immediate folder, and XcodeGen doesn't create xcshareddata, so without
+        # the mkdir a fresh checkout gets no Package.resolved at all.
         env:
           RESOLVED: OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
         run: |
           set -o pipefail
+          mkdir -p "$(dirname "$RESOLVED")"
           xcodebuild -resolvePackageDependencies \
             -project OpenVision.xcodeproj \
             -scheme OpenVision \
             -clonedSourcePackagesDirPath .spm \
           | xcbeautify --renderer github-actions
           if [ ! -f "$RESOLVED" ]; then
-            echo "::warning::Resolving through the project wrote no $RESOLVED; trying its workspace."
-            xcodebuild -resolvePackageDependencies \
-              -workspace OpenVision.xcodeproj/project.xcworkspace \
-              -scheme OpenVision \
-              -clonedSourcePackagesDirPath .spm \
-            | xcbeautify --renderer github-actions
+            echo "Package.resolved files outside package checkouts:"
+            find . -name Package.resolved -not -path './.spm/checkouts/*' -not -path './.git/*' -print
           fi
-          echo "Package.resolved files outside package checkouts:"
-          find . -name Package.resolved -not -path './.spm/checkouts/*' -not -path './.git/*' -print
 
       - name: Check the committed project is up to date
         id: check
@@ -191,6 +186,19 @@ jobs:
           path: DerivedData
           key: deriveddata-simulator-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
           restore-keys: deriveddata-simulator-${{ runner.os }}-
+
+      - name: Boot the simulator before the build
+        # A freshly booted simulator spends its first minutes on background work, which starves
+        # its audio (CoreAudio logs "skipping cycle due to overload"). CloudTTSFallbackTests play
+        # real audio and run first, so boot now and let that work finish during the build.
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-26-5")) | .value[] | select(.name == "iPhone 17") | .udid' \
+            | head -n 1)
+          [ -n "$udid" ] || { echo "::error::No iPhone 17 simulator on iOS 26.5"; exit 1; }
+          echo "Booting iPhone 17, iOS 26.5"
+          xcrun simctl bootstatus "$udid" -b
 
       - uses: ./.github/actions/xcode-project
 
