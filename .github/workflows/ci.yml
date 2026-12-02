@@ -181,22 +181,6 @@ jobs:
       # 2. The app and its tests build for an iOS device, unsigned. From here on, each step names
       #    the step it needs, so a failed project check doesn't stop the build or the tests.
 
-      - name: Start booting the simulator for the tests
-        id: boot
-        # A freshly booted simulator spends its first minutes on background work, which starves
-        # its audio (CoreAudio logs "skipping cycle due to overload"). CloudTTSFallbackTests play
-        # real audio and run first, so boot it now and let that work finish during the builds.
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          udid=$(xcrun simctl list devices available --json \
-            | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-26-5")) | .value[] | select(.name == "iPhone 17") | .udid' \
-            | head -n 1)
-          [ -n "$udid" ] || { echo "::error::No iPhone 17 simulator on iOS 26.5"; exit 1; }
-          echo "Booting iPhone 17, iOS 26.5"
-          xcrun simctl boot "$udid"
-          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
-
       - name: Show toolchain
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
@@ -236,14 +220,26 @@ jobs:
 
       # 3. OpenVisionTests on the iOS simulator.
 
-      - name: Wait for the simulator to finish booting
-        id: booted
-        if: ${{ !cancelled() && steps.boot.outcome == 'success' }}
-        run: xcrun simctl bootstatus "$SIMULATOR_UDID"
+      - name: Boot the simulator before the build
+        id: boot
+        # A freshly booted simulator spends its first minutes on background work, which starves
+        # its audio (CoreAudio logs "skipping cycle due to overload"). CloudTTSFallbackTests play
+        # real audio and run first, so boot now and let that work finish during the build.
+        # Not earlier: booted before the device build, it slowed that build by half, and its
+        # deferred work still starved the audio tests 30 minutes later (decision 24).
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-26-5")) | .value[] | select(.name == "iPhone 17") | .udid' \
+            | head -n 1)
+          [ -n "$udid" ] || { echo "::error::No iPhone 17 simulator on iOS 26.5"; exit 1; }
+          echo "Booting iPhone 17, iOS 26.5"
+          xcrun simctl bootstatus "$udid" -b
 
       - name: Test on the simulator
         id: test
-        if: ${{ !cancelled() && steps.booted.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' }}
         # The app and its test bundle are signed ad hoc ("Sign to Run Locally": no team,
         # certificate or profile) so the app gets its entitlements. Unsigned, the simulator's
         # Keychain refuses it (-34018, errSecMissingEntitlement) and testKeychainRoundTrip fails;
@@ -284,8 +280,11 @@ jobs:
           if-no-files-found: ignore
 
       - name: Save DerivedData
-        # Only once both builds and the tests passed, so a broken build is never cached.
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.test.outcome == 'success' && steps.deriveddata-cache.outputs.cache-hit != 'true' }}
+        # Once the device build passed and the simulator build and tests ran: a failing test
+        # doesn't spoil DerivedData, and the next run then starts warm. Not when the tests never
+        # ran, because a cache key is never overwritten, and one without the simulator build
+        # would stay cold until project.yml or Package.resolved changes.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.test.outcome == 'success' || steps.test.outcome == 'failure') && steps.deriveddata-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: DerivedData
