@@ -1,0 +1,136 @@
+// OpenVision OC - ChatStreamReducer.swift
+// Turns one session's chat events into the reply's text for speech (docs/fork/PLAN.md sections 6
+// and 12). Pure: no I/O and no clock, so every rule is a unit test.
+// Ported from OpenClawKit's GatewayLiveTextProjection.swift and the gateway client's
+// chat-stream-message.ts and chat-stream-projection.ts (OpenClaw 2026.11.3, MIT; see
+// THIRD_PARTY_NOTICES.md).
+
+/// Follows one session's replies and reports each run's whole text so far.
+///
+/// - A delta's `message` snapshot is the whole text so far, its own delta included, so it
+///   replaces the text instead of adding to it.
+/// - Without a snapshot, `replace: true` replaces the text and any other delta appends. An empty
+///   append changes nothing.
+/// - An append to a run with no text yet has nothing to attach to: the reducer asks for a
+///   baseline, which comes from `chat.history`'s `inFlightRun` through `adopt`.
+/// - `final`, `aborted` and `error` end a run, and its later events are ignored.
+/// - A new run id takes over, and the run it replaces is ignored from then on.
+/// - Events for other sessions, `status` events and unknown states are ignored. `seq` isn't
+///   used: one socket delivers a run's events in order.
+public struct ChatStreamReducer: Sendable {
+    public enum Input: Sendable, Equatable {
+        case event(ChatEvent)
+        /// `chat.history`'s `inFlightRun`, after a reconnect or when asked for a baseline.
+        case adopt(ChatInFlightRun)
+        /// A new socket. Frames may have been missed, so the next append asks for a baseline.
+        case reset
+    }
+
+    public enum Outcome: Sendable, Equatable {
+        case final
+        case aborted
+        case error(message: String?)
+    }
+
+    public enum Output: Sendable, Equatable {
+        /// The run's whole text so far.
+        case text(runId: String, fullText: String)
+        /// The run ended, with its last text.
+        case ended(runId: String, outcome: Outcome, text: String)
+        /// An append arrived for a run whose text isn't known: fetch `chat.history` and `adopt`.
+        case needsBaseline(runId: String)
+    }
+
+    private struct Run: Sendable {
+        let id: String
+        /// nil until a snapshot, a replace or an adopted run gives the text.
+        var text: String?
+    }
+
+    public let sessionKey: String
+    private let endedRunLimit: Int
+    private var current: Run?
+    /// Ended and superseded runs, oldest first, at most `endedRunLimit`.
+    private var endedRuns: [String] = []
+
+    /// - Parameter endedRunLimit: how many ended runs to remember, so their late events are ignored.
+    public init(sessionKey: String, endedRunLimit: Int = 64) {
+        self.sessionKey = sessionKey
+        self.endedRunLimit = max(endedRunLimit, 1)
+    }
+
+    /// Applies `input` and returns what changed, if anything.
+    public mutating func reduce(_ input: Input) -> Output? {
+        switch input {
+        case .reset:
+            current = nil
+            return nil
+        case let .adopt(run):
+            guard !endedRuns.contains(run.runId) else { return nil }
+            return setText(run.text, runId: run.runId)
+        case let .event(event):
+            guard event.sessionKey == sessionKey, !endedRuns.contains(event.runId) else { return nil }
+            return apply(event)
+        }
+    }
+
+    private mutating func apply(_ event: ChatEvent) -> Output? {
+        switch event.kind {
+        case .status, .unknown:
+            return nil
+        case let .delta(text, replace, snapshot):
+            if let snapshot {
+                return setText(snapshot.text, runId: event.runId)
+            }
+            if replace {
+                return setText(text, runId: event.runId)
+            }
+            return append(text, runId: event.runId)
+        case let .final(message):
+            return end(event.runId, outcome: .final, messageText: message?.text)
+        case let .aborted(message):
+            return end(event.runId, outcome: .aborted, messageText: message?.text)
+        case let .error(errorMessage):
+            return end(event.runId, outcome: .error(message: errorMessage), messageText: nil)
+        }
+    }
+
+    private mutating func append(_ text: String, runId: String) -> Output? {
+        takeOver(runId)
+        guard let previous = current?.text else { return .needsBaseline(runId: runId) }
+        guard !text.isEmpty else { return nil }
+        return setText(previous + text, runId: runId)
+    }
+
+    private mutating func setText(_ text: String, runId: String) -> Output? {
+        takeOver(runId)
+        guard current?.text != text else { return nil }
+        current = Run(id: runId, text: text)
+        return .text(runId: runId, fullText: text)
+    }
+
+    private mutating func end(_ runId: String, outcome: Outcome, messageText: String?) -> Output {
+        takeOver(runId)
+        let text = messageText ?? current?.text ?? ""
+        current = nil
+        remember(runId)
+        return .ended(runId: runId, outcome: outcome, text: text)
+    }
+
+    /// Makes `runId` the current run. The run it replaces is ignored from then on.
+    private mutating func takeOver(_ runId: String) {
+        guard current?.id != runId else { return }
+        if let previous = current {
+            remember(previous.id)
+        }
+        current = Run(id: runId, text: nil)
+    }
+
+    private mutating func remember(_ runId: String) {
+        guard !endedRuns.contains(runId) else { return }
+        endedRuns.append(runId)
+        if endedRuns.count > endedRunLimit {
+            endedRuns.removeFirst(endedRuns.count - endedRunLimit)
+        }
+    }
+}

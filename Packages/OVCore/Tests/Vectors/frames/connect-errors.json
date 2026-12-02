@@ -1,0 +1,70 @@
+[
+  {
+    "type": "res",
+    "id": "connect-1",
+    "ok": false,
+    "error": {
+      "code": "NOT_PAIRED",
+      "message": "device pairing required",
+      "details": {
+        "code": "PAIRING_REQUIRED",
+        "reason": "not-paired",
+        "requestId": "test-request-1",
+        "remediationHint": "Approve this device from the pending pairing requests.",
+        "requestedRole": "operator",
+        "requestedScopes": ["operator.read", "operator.write"]
+      }
+    }
+  },
+  {
+    "type": "res",
+    "id": "connect-1",
+    "ok": false,
+    "error": {
+      "code": "INVALID_REQUEST",
+      "message": "unauthorized: gateway token mismatch (pair the device)",
+      "details": {
+        "code": "AUTH_TOKEN_MISMATCH",
+        "canRetryWithDeviceToken": true,
+        "recommendedNextStep": "retry_with_device_token"
+      }
+    }
+  },
+  {
+    "type": "res",
+    "id": "connect-1",
+    "ok": false,
+    "error": {
+      "code": "INVALID_REQUEST",
+      "message": "unauthorized: too many failed authentication attempts (retry later)",
+      "retryable": true,
+      "retryAfterMs": 60000,
+      "details": {
+        "code": "AUTH_RATE_LIMITED",
+        "canRetryWithDeviceToken": false,
+        "recommendedNextStep": "wait_then_retry"
+      }
+    }
+  },
+  {
+    "type": "res",
+    "id": "connect-1",
+    "ok": false,
+    "error": {
+      "code": "FORBIDDEN",
+      "message": "Gateway access is not active for this account; ask a Gateway administrator to grant or restore access.",
+      "details": { "code": "OPERATOR_ACCESS_DENIED" }
+    }
+  },
+  {
+    "type": "res",
+    "id": "connect-1",
+    "ok": false,
+    "error": {
+      "code": "UNAVAILABLE",
+      "message": "gateway starting",
+      "retryable": true,
+      "retryAfterMs": 2000
+    }
+  }
+]
