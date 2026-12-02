@@ -1,0 +1,28 @@
+{
+  "type": "res",
+  "id": "connect-1",
+  "ok": true,
+  "payload": {
+    "type": "hello-ok",
+    "protocol": 4,
+    "server": { "version": "2026.11.3", "connId": "test-conn-1" },
+    "features": {
+      "methods": ["chat.abort", "chat.history", "chat.send"],
+      "events": ["chat", "tick"]
+    },
+    "snapshot": { "presence": [], "uptimeMs": 1000 },
+    "auth": {
+      "method": "token",
+      "deviceToken": "test-device-token",
+      "role": "operator",
+      "scopes": ["operator.read", "operator.write"],
+      "issuedAtMs": 1737264000500
+    },
+    "policy": {
+      "maxPayload": 26214400,
+      "maxBufferedBytes": 52428800,
+      "tickIntervalMs": 30000,
+      "attachments": { "maxBytes": 20971520, "maxImageBytes": 6291456 }
+    }
+  }
+}

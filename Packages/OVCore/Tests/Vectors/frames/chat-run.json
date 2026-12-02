@@ -1,0 +1,10 @@
+[
+  { "type": "event", "event": "chat", "seq": 11, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 0, "state": "status", "phase": "starting_model" } },
+  { "type": "event", "event": "chat", "seq": 12, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 1, "state": "delta", "deltaText": "It is", "message": { "role": "assistant", "content": [{ "type": "text", "text": "It is" }] } } },
+  { "type": "event", "event": "chat", "seq": 13, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 2, "state": "delta", "deltaText": " 9.30 in" } },
+  { "type": "event", "event": "chat", "seq": 14, "payload": { "runId": "test-run-9", "sessionKey": "agent:main:desk", "seq": 0, "state": "delta", "deltaText": "Another session", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Another session" }] } } },
+  { "type": "event", "event": "chat", "seq": 15, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 3, "state": "delta", "deltaText": "" } },
+  { "type": "event", "event": "chat", "seq": 16, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 4, "state": "delta", "deltaText": "It is 9.30 in Chennai.", "replace": true } },
+  { "type": "event", "event": "chat", "seq": 17, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 5, "state": "final", "message": { "role": "assistant", "content": [{ "type": "text", "text": "It is 9.30 in Chennai." }] }, "stopReason": "stop" } },
+  { "type": "event", "event": "chat", "seq": 18, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 6, "state": "delta", "deltaText": " Late." } }
+]

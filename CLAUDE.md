@@ -31,6 +31,9 @@ This repo is a public GitHub fork: everything pushed to it is published.
 
 ## How to work
 - One session = the branch the prompt names = one pull request.
+- Each session starts with `git switch main` and
+  `git pull --ff-only origin main`; both are routine. Commit only on the
+  session branch.
 - Show a short plan first, and ask before deviating from PLAN.md.
 - OVCore: when Docker Desktop is running, test it in core-tests.yml's image:
   `MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/Packages/OVCore:/src" -w /src swift:6.3.3-noble swift test --scratch-path /tmp/ovcore --force-resolved-versions`

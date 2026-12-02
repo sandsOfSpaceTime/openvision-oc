@@ -1,0 +1,24 @@
+{
+  "type": "res",
+  "id": "history-1",
+  "ok": true,
+  "payload": {
+    "sessionKey": "agent:main:glasses",
+    "sessionId": "test-session-1",
+    "messages": [
+      { "role": "user", "content": "What's on today?" },
+      {
+        "role": "assistant",
+        "content": [
+          { "type": "thinking", "thinking": "Check the calendar." },
+          { "type": "text", "text": "Two meetings." }
+        ]
+      }
+    ],
+    "inFlightRun": {
+      "runId": "test-run-2",
+      "text": "Your first meeting is at",
+      "startedAt": 1737264001000
+    }
+  }
+}

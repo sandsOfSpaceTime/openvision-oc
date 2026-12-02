@@ -1,0 +1,6 @@
+{
+  "type": "res",
+  "id": "abort-1",
+  "ok": true,
+  "payload": { "ok": true, "aborted": true, "runIds": ["test-run-2"] }
+}
