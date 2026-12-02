@@ -6,7 +6,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>OpenVision</string>
+    <string>$(OC_DISPLAY_NAME)</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -133,14 +133,8 @@
     <key>NSRemindersFullAccessUsageDescription</key>
     <string>OpenVision creates reminders when you ask by voice.</string>
 
-    <!-- App Transport Security (allow WebSocket connections) -->
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
-        <key>NSAllowsLocalNetworking</key>
-        <true/>
-    </dict>
+    <!-- App Transport Security: OpenVision OC sets no exceptions, so only https:// and wss://
+         connections are allowed (docs/fork/PLAN.md section 10). -->
 
     <!-- Wearables Device Access Toolkit configuration -->
     <key>MWDAT</key>
@@ -153,6 +147,19 @@
         <string>$(CLIENT_TOKEN)</string>
         <key>TeamID</key>
         <string>$(DEVELOPMENT_TEAM)</string>
+        <!-- OpenVision OC: no analytics to Meta. Must stay YES. -->
+        <key>Analytics</key>
+        <dict>
+            <key>OptOut</key>
+            <true/>
+        </dict>
+        <!-- OpenVision OC: toolkit 0.9.0 reports SDK crashes to Meta unless this is YES too.
+             Toolkit 1.1 removes this key and uses Analytics > OptOut for both (session 1.3). -->
+        <key>CrashReporting</key>
+        <dict>
+            <key>OptOut</key>
+            <true/>
+        </dict>
     </dict>
 
     <!-- Appearance -->

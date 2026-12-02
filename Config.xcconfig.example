@@ -1,11 +1,13 @@
 // OpenVision Build Configuration
 // Copy this file to Config.xcconfig and fill in your values
+// OpenVision OC: placeholders only. CI writes the real Config.xcconfig from Actions secrets;
+// never put a real team id, app id, token or key in this file.
 
 // Your Apple Developer Team ID
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 
-// Bundle identifier for the app
-PRODUCT_BUNDLE_IDENTIFIER = com.yourcompany.openvision
+// Bundle identifier for the app (OpenVision OC's default)
+PRODUCT_BUNDLE_IDENTIFIER = in.dinesh.openvision.oc
 
 // Meta App ID from https://developer.meta.com
 // Required for glasses registration
@@ -13,9 +15,6 @@ META_APP_ID = YOUR_META_APP_ID
 
 // Client Token from Meta Developer Console (FULL FORMAT REQUIRED)
 // Format: AR|YOUR_META_APP_ID|YOUR_CLIENT_TOKEN
-// Example: AR|1234567890|abcdef123456
 CLIENT_TOKEN = AR|YOUR_META_APP_ID|YOUR_CLIENT_TOKEN
 
-// URL scheme for Meta AI app callback
-// Must match bundle identifier (replace dots with hyphens if needed)
-APP_LINK_URL_SCHEME = openvision
+// The app link URL scheme for the Meta AI app callback (openvisionoc) is set in project.yml.

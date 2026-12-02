@@ -1,0 +1,63 @@
+name: Prepare the Xcode project
+description: >-
+  OpenVision OC: the setup every macOS job in ci.yml shares. Copies the example config files,
+  installs a pinned XcodeGen and regenerates OpenVision.xcodeproj from project.yml (there's no
+  Mac in the loop, so CI builds what project.yml says), installs the Metal toolchain if it's
+  missing, and sets PACKAGE_RESOLUTION_FLAGS so builds use only the committed package pins.
+
+runs:
+  using: composite
+  steps:
+    - name: Provide the gitignored config files
+      # Same two copies the README asks a new contributor to make. The examples' placeholders
+      # are enough to compile; the real values only matter on a device.
+      shell: bash
+      run: |
+        cp Config.xcconfig.example Config.xcconfig
+        cp OpenVision/Config/Config.swift.example OpenVision/Config/Config.swift
+
+    - name: Install XcodeGen
+      shell: bash
+      env:
+        XCODEGEN_VERSION: "2.49.0"
+        XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+      run: |
+        set -euo pipefail
+        zip="$RUNNER_TEMP/xcodegen.zip"
+        curl -fsSL -o "$zip" \
+          "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+        echo "$XCODEGEN_SHA256  $zip" | shasum -a 256 -c -
+        unzip -q -o "$zip" -d "$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION"
+        echo "$RUNNER_TEMP/xcodegen-$XCODEGEN_VERSION/xcodegen/bin" >> "$GITHUB_PATH"
+
+    - name: Generate the Xcode project
+      # project.yml expands ${VAR} from the environment, so XcodeGen runs with an almost empty
+      # one: no secret can ever reach the generated (committed) project file. XcodeGen needs
+      # USER (it fails with "Couldn't find current username" without it) and a temp folder.
+      shell: bash
+      run: |
+        set -euo pipefail
+        xcodegen --version
+        env -i HOME="$HOME" PATH="$PATH" USER="${USER:-runner}" TMPDIR="${TMPDIR:-/tmp}" \
+          xcodegen generate --spec project.yml
+
+    - name: Install the Metal toolchain if missing
+      # MLX compiles Metal shaders; Xcode 26 ships the Metal toolchain as a separate download.
+      shell: bash
+      run: |
+        if xcrun metal -v >/dev/null 2>&1; then
+          echo "Metal toolchain present"
+        else
+          xcodebuild -downloadComponent MetalToolchain
+        fi
+
+    - name: Use only the committed package pins
+      shell: bash
+      run: |
+        resolved=OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+        if [ -f "$resolved" ]; then
+          echo "PACKAGE_RESOLUTION_FLAGS=-disableAutomaticPackageResolution" >> "$GITHUB_ENV"
+        else
+          echo "::warning::$resolved isn't committed yet, so packages resolve freely in this run."
+          echo "PACKAGE_RESOLUTION_FLAGS=" >> "$GITHUB_ENV"
+        fi

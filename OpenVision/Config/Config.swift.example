@@ -1,12 +1,14 @@
 // OpenVision Runtime Configuration
 // Copy this file to Config.swift
-// These are OPTIONAL defaults - users can configure everything in-app
+// OpenVision OC: placeholders only, and they stay empty. No URL, token or key is compiled into
+// the app (docs/fork/PLAN.md section 10); everything is configured in the app. CI writes
+// Config.swift from this file.
 
 import Foundation
 
 enum Config {
-    // MARK: - Optional Default API Keys
-    // Leave empty to require in-app configuration (recommended for open source)
+    // MARK: - Defaults (keep empty)
+    // Empty means the user configures it in the app.
 
     /// Default OpenClaw gateway URL (empty = must configure in app)
     static let defaultOpenClawGatewayURL = ""
