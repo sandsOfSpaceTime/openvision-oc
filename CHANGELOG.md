@@ -15,6 +15,7 @@ follow from `[Unreleased]` on.
 #### Changed
 - `THIRD_PARTY_NOTICES.md` lists the OpenClaw files ported into OVCore, with OpenClaw's MIT licence
 - After pairing, connect sends the device token in `auth.deviceToken` rather than `auth.token`, as OpenClaw's gateway client does (a change to PLAN.md section 6, decision 35)
+- `CLAUDE.md`: each session starts with `git switch main` and `git pull --ff-only origin main`, and commits only on its branch
 #### Added
 - OVCore's protocol core for OpenClaw 2026.11.3's gateway (protocol 4), with no socket or app code yet: the Ed25519 device identity, the signed v3 connect payload and the connect params; models for connect.challenge, hello-ok, gateway errors, chat.send with photo attachments, chat events, chat.history with the in-flight run, and chat.abort; a chat-stream reducer; reconnect backoff; and what the app does for each connect error
 - Golden vectors from Node's own crypto (`Packages/OVCore/Tests/Vectors/make-vectors.mjs`, with the published RFC 8032 test key), frames written by hand from the 2026.11.3 schemas, and the layer-1 tests from PLAN.md section 12 for these parts
