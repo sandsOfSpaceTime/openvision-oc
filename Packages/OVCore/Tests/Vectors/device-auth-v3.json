@@ -1,0 +1,74 @@
+{
+  "generatedBy": "Packages/OVCore/Tests/Vectors/make-vectors.mjs",
+  "node": "v20.20.0",
+  "seedSource": "RFC 8032 section 7.1, TEST 1: a published test key, not a device's",
+  "seedHex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+  "publicHex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+  "publicSpkiDerHex": "302a300506032b6570032100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+  "publicBase64Url": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "deviceId": "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9",
+  "spkiDerSha256": "06e3fd8fda29bb60ab59557de61edb0aecdb231134be30e75b455f8e1b792fa9",
+  "rfcEmptyMessageSignatureHex": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+  "cases": [
+    {
+      "name": "section-6",
+      "inputs": {
+        "deviceId": "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9",
+        "clientId": "cli",
+        "clientMode": "cli",
+        "role": "operator",
+        "scopes": [
+          "operator.read",
+          "operator.write"
+        ],
+        "signedAtMs": 1737264000000,
+        "nonce": "00000000-0000-4000-8000-000000000001",
+        "token": "test-token",
+        "platform": "ios",
+        "deviceFamily": "iPhone"
+      },
+      "payload": "v3|21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9|cli|cli|operator|operator.read,operator.write|1737264000000|test-token|00000000-0000-4000-8000-000000000001|ios|iphone",
+      "signature": "yLb0yVDM94ISSqjfUXTSlfroCHRg9bRMYI0oRA1WTLPAsGzAM4Iibp0VcVMyddQwvPW4sIJjbOcqkfz_iKCwCw"
+    },
+    {
+      "name": "no-token",
+      "inputs": {
+        "deviceId": "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9",
+        "clientId": "cli",
+        "clientMode": "cli",
+        "role": "operator",
+        "scopes": [
+          "operator.read",
+          "operator.write"
+        ],
+        "signedAtMs": 1737264000000,
+        "nonce": "00000000-0000-4000-8000-000000000001",
+        "token": null,
+        "platform": "ios",
+        "deviceFamily": "iPhone"
+      },
+      "payload": "v3|21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9|cli|cli|operator|operator.read,operator.write|1737264000000||00000000-0000-4000-8000-000000000001|ios|iphone",
+      "signature": "0wb5P1Gu_noZPZSTCW_hrzY7Xkee9Bg_bLwIxQ3f5tEuxeWT2wlbH3QFeDa7DuIK735p-bW7fY6awKInIJfiCQ"
+    },
+    {
+      "name": "metadata-normalisation",
+      "inputs": {
+        "deviceId": "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9",
+        "clientId": "cli",
+        "clientMode": "cli",
+        "role": "operator",
+        "scopes": [
+          "operator.read",
+          "operator.write"
+        ],
+        "signedAtMs": 1737264000000,
+        "nonce": "00000000-0000-4000-8000-000000000001",
+        "token": "test-token",
+        "platform": " iOS\t",
+        "deviceFamily": "ÄiPhone"
+      },
+      "payload": "v3|21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9|cli|cli|operator|operator.read,operator.write|1737264000000|test-token|00000000-0000-4000-8000-000000000001|ios|Äiphone",
+      "signature": "oQTACuUDocEMKImgCziz1VvtT0svPJFjiXnQdW1cFs4dEg3d9ov0R1PNYmT4-uRR9kkPTi6-1ygXeuij7VFFCw"
+    }
+  ]
+}
