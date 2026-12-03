@@ -632,7 +632,7 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 | Gate | Where | Blocks |
 | --- | --- | --- |
 | Layers 1, 2 and 4 green | `core-tests.yml`, `ci.yml` | Merge |
-| Contract test green | `ci.yml`, path-filtered; always in `testflight.yml` | Merge and upload |
+| Contract test green | `contract.yml`, path-filtered; `testflight.yml` waits for it | Merge and upload |
 | Built app's `Info.plist`: no `NSAllowsArbitraryLoads`; `MWDAT > Analytics > OptOut` is YES | `testflight.yml`, checked with PlistBuddy on the archive | Upload |
 | Release build doesn't link `MWDATMockDevice` | `testflight.yml` | Upload |
 | No secrets in the repo (gitleaks) | Every push | Merge |
