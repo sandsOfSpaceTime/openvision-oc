@@ -1,7 +1,9 @@
 // OpenVision OC - ChatStreamReducerTests.swift
 // The chat-stream rules (docs/fork/PLAN.md section 12): the first frame's snapshot plus its delta
 // isn't doubled, replace replaces, final, aborted and error end the run, other sessions and older
-// runs are ignored, deltas after final are dropped, and a reconnect adopts the in-flight run.
+// runs are ignored, deltas after final are dropped, a reconnect adopts the in-flight run, and live
+// text wins over a later adopt (docs/fork/DECISIONS.md 46). framesRun and framesReconnect replay
+// frames recorded from the contract test's gateway (decision 48).
 
 import Foundation
 import OVCore
@@ -32,22 +34,6 @@ struct ChatStreamReducerTests {
     private static func run(_ inputs: [ChatStreamReducer.Input]) -> [ChatStreamReducer.Output?] {
         var reducer = ChatStreamReducer(sessionKey: session)
         return inputs.map { reducer.reduce($0) }
-    }
-
-    @Test("A whole run from frames: snapshot not doubled, appends, empty append, replace, final, late delta")
-    func framesRun() throws {
-        let frames = try Fixtures.decode([EventFrame<ChatEvent>].self, from: "frames/chat-run.json")
-        let inputs = try frames.map { frame in ChatStreamReducer.Input.event(try #require(frame.payload)) }
-        #expect(Self.run(inputs) == [
-            nil,
-            .text(runId: "test-run-1", fullText: "It is"),
-            .text(runId: "test-run-1", fullText: "It is 9.30 in"),
-            nil,
-            nil,
-            .text(runId: "test-run-1", fullText: "It is 9.30 in Chennai."),
-            .ended(runId: "test-run-1", outcome: .final, text: "It is 9.30 in Chennai."),
-            nil
-        ])
     }
 
     @Test("The first frame's snapshot already holds its delta, so the text isn't doubled")
@@ -201,6 +187,51 @@ struct ChatStreamReducerTests {
         ])
     }
 
+    @Test("Live text wins: an adopt after a live frame set the text, or for another run, changes nothing")
+    func liveTextWins() {
+        #expect(Self.run([
+            .reset,
+            Self.delta("run-1", " in", snapshot: "It is 9.30 in"),
+            .adopt(ChatInFlightRun(runId: "run-1", text: "It is 9.30 in Chen")),
+            Self.delta("run-1", " Chennai."),
+            .adopt(ChatInFlightRun(runId: "run-2", text: "Another run"))
+        ]) == [
+            nil,
+            .text(runId: "run-1", fullText: "It is 9.30 in"),
+            nil,
+            .text(runId: "run-1", fullText: "It is 9.30 in Chennai."),
+            nil
+        ])
+    }
+
+    @Test("An adopt after a reset fills the baseline, and live frames take it from there")
+    func adoptAfterReset() {
+        #expect(Self.run([
+            Self.delta("run-1", "It is", snapshot: "It is"),
+            .reset,
+            .adopt(ChatInFlightRun(runId: "run-1", text: "It is 9.30")),
+            Self.delta("run-1", " in", snapshot: "It is 9.30 in")
+        ]) == [
+            .text(runId: "run-1", fullText: "It is"),
+            nil,
+            .text(runId: "run-1", fullText: "It is 9.30"),
+            .text(runId: "run-1", fullText: "It is 9.30 in")
+        ])
+    }
+
+    @Test("A run finished from history ignores its later events and lets the current run go on")
+    func finishedRun() {
+        var reducer = ChatStreamReducer(sessionKey: Self.session)
+        _ = reducer.reduce(Self.delta("run-2", "Next", snapshot: "Next"))
+        #expect(reducer.reduce(.finished(runId: "run-1")) == nil)
+        #expect(reducer.hasEnded("run-1"))
+        #expect(reducer.currentRunId == "run-2")
+        #expect(reducer.reduce(Self.event("run-1", .final(nil))) == nil)
+        #expect(reducer.reduce(Self.delta("run-2", " up")) == .text(runId: "run-2", fullText: "Next up"))
+        #expect(reducer.reduce(.finished(runId: "run-2")) == nil)
+        #expect(reducer.currentRunId == nil)
+    }
+
     @Test("Only the most recent ended runs are remembered")
     func boundedMemory() {
         var reducer = ChatStreamReducer(sessionKey: Self.session, endedRunLimit: 2)
@@ -212,5 +243,69 @@ struct ChatStreamReducerTests {
             runId: "run-1",
             fullText: "forgotten"
         ))
+    }
+}
+
+/// The reducer on frames recorded from the contract test's gateway (docs/fork/DECISIONS.md 48).
+struct RecordedChatStreamTests {
+    private static func texts(_ outputs: [ChatStreamReducer.Output]) -> [String] {
+        outputs.compactMap { output in
+            if case let .text(_, text) = output { text } else { nil }
+        }
+    }
+
+    private static func input(_ frame: Data) throws -> ChatStreamReducer.Input? {
+        let decoder = GatewayJSON.decoder()
+        if try decoder.decode(FrameHeader.self, from: frame).type == "res" {
+            let page = try decoder.decode(ResponseFrame<ChatHistoryPage>.self, from: frame).payload
+            return page?.inFlightRun.map { .adopt($0) }
+        }
+        return try decoder.decode(EventFrame<ChatEvent>.self, from: frame).payload.map { .event($0) }
+    }
+
+    @Test("A recorded run: snapshot not doubled, appends grow it, the gateway's empty replace retracts it, final")
+    func framesRun() throws {
+        let frames = try Fixtures.decode([EventFrame<ChatEvent>].self, from: "frames/chat-run.json")
+        var reducer = ChatStreamReducer(sessionKey: "agent:main:glasses")
+        let outputs = try frames.compactMap { frame in reducer.reduce(.event(try #require(frame.payload))) }
+        let answer = Fixtures.cannedAnswer
+        let texts = Self.texts(outputs)
+        // Word by word to the whole answer, then the retraction the gateway sends before final.
+        let streamed = Array(texts.dropLast())
+        #expect(texts.last == "")
+        #expect(streamed.count >= 3)
+        #expect(streamed.first == "This")
+        #expect(streamed.last == answer)
+        #expect(zip(streamed, streamed.dropFirst()).allSatisfy { $1.count > $0.count && $1.hasPrefix($0) })
+        #expect(outputs.count == texts.count + 1)
+        #expect(outputs.last == .ended(runId: "test-run-1", outcome: .final, text: answer))
+    }
+
+    @Test("A recorded drop: each socket's history and frames in arrival order end with the whole answer, undoubled")
+    func framesReconnect() throws {
+        var reducer = ChatStreamReducer(sessionKey: "agent:main:glasses")
+        var outputs: [ChatStreamReducer.Output] = []
+        for socket in try Fixtures.reconnectSockets() {
+            #expect(reducer.reduce(.reset) == nil)
+            for frame in socket {
+                if let input = try Self.input(frame), let output = reducer.reduce(input) {
+                    outputs.append(output)
+                }
+            }
+        }
+        let answer = Fixtures.cannedAnswer
+        let texts = Self.texts(outputs)
+        #expect(texts.allSatisfy { answer.hasPrefix($0) })
+        #expect(texts.contains(answer))
+        #expect(outputs.count == texts.count + 1)
+        guard case let .ended(runId, outcome, text) = outputs.last else {
+            Issue.record("the run didn't end")
+            return
+        }
+        #expect(outcome == .final)
+        #expect(text == answer)
+        #expect(outputs.allSatisfy { output in
+            if case let .text(textRun, _) = output { textRun == runId } else { true }
+        })
     }
 }

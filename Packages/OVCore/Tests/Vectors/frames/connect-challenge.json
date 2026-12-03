@@ -1,9 +1,11 @@
 {
-  "type": "event",
   "event": "connect.challenge",
   "payload": {
+    "capabilities": [
+      "model-catalog-snapshot"
+    ],
     "nonce": "00000000-0000-4000-8000-000000000001",
-    "ts": 1737264000000,
-    "capabilities": ["model-catalog-snapshot"]
-  }
+    "ts": 1737264000000
+  },
+  "type": "event"
 }

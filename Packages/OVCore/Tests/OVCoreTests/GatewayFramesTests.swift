@@ -1,7 +1,7 @@
 // OpenVision OC - GatewayFramesTests.swift
-// Frames in and out: the hand-written 2026.11.3 frames in Tests/Vectors/frames decode, and
-// requests encode as the gateway expects. Session 2.2 replaces the hand-written frames with
-// recorded ones.
+// Frames in and out: the frames in Tests/Vectors/frames, recorded from the contract test's
+// 2026.11.3 gateway (docs/fork/DECISIONS.md 48), decode, and requests encode as the gateway
+// expects. connect-errors-unrecorded.json is written by hand.
 
 import Foundation
 import OVCore
@@ -32,6 +32,7 @@ struct GatewayFramesTests {
         #expect(hello.protocolVersion == 4)
         #expect(hello.server.version == "2026.11.3")
         #expect(hello.auth.deviceToken == "test-device-token")
+        #expect(hello.auth.method == "token")
         #expect(hello.auth.role == "operator")
         #expect(hello.auth.scopes == ["operator.read", "operator.write"])
         #expect(hello.policy.tickIntervalMs == 30_000)
@@ -40,25 +41,33 @@ struct GatewayFramesTests {
         #expect(hello.policy.attachments?.maxImageBytes == 6_291_456)
     }
 
-    @Test("Connect failures decode with their detail codes, request id and retry hint")
+    @Test("Recorded connect failures decode with their detail codes, request id and next step")
     func connectErrors() throws {
         let frames = try Fixtures.decode([ResponseFrame<HelloOk>].self, from: "frames/connect-errors.json")
         #expect(frames.allSatisfy { !$0.isOk && $0.payload == nil })
         let errors = frames.compactMap(\.error)
-        try #require(errors.count == 6)
-        #expect(errors.map(\.details?.code) == [
-            .pairingRequired, .authTokenMismatch, .authDeviceTokenMismatch, .authRateLimited, .operatorAccessDenied, nil
-        ])
+        try #require(errors.count == 3)
+        #expect(errors.map(\.details?.code) == [.pairingRequired, .authTokenMismatch, .authDeviceTokenMismatch])
         #expect(errors[0].code == "NOT_PAIRED")
         #expect(errors[0].details?.requestId == "test-request-1")
         #expect(errors[0].details?.reason == "not-paired")
         #expect(errors[0].details?.pauseReconnect == nil)
+        #expect(errors[0].details?.recommendedNextStep == nil)
         #expect(errors[1].details?.recommendedNextStep == "retry_with_device_token")
         #expect(errors[2].details?.recommendedNextStep == "update_auth_credentials")
-        #expect(errors[3].retryable == true)
-        #expect(errors[3].retryAfterMs == 60_000)
-        #expect(errors[4].code == "FORBIDDEN")
-        #expect(errors[5].retryAfterMs == 2_000)
+        #expect(errors.allSatisfy { $0.retryable == nil && $0.retryAfterMs == nil })
+    }
+
+    @Test("The hand-written connect failures a loopback gateway can't produce decode with their retry hints")
+    func unrecordedConnectErrors() throws {
+        let frames = try Fixtures.decode([ResponseFrame<HelloOk>].self, from: "frames/connect-errors-unrecorded.json")
+        let errors = frames.compactMap(\.error)
+        try #require(errors.count == 3)
+        #expect(errors.map(\.details?.code) == [.authRateLimited, .operatorAccessDenied, nil])
+        #expect(errors[0].retryable == true)
+        #expect(errors[0].retryAfterMs == 60_000)
+        #expect(errors[1].code == "FORBIDDEN")
+        #expect(errors[2].retryAfterMs == 2_000)
     }
 
     @Test("Error details read leniently: a new code, fields of the wrong type, details that aren't an object")

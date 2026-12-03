@@ -1,6 +1,7 @@
 // OpenVision OC - ChatModelsTests.swift
 // chat.send, chat.abort, chat.history and chat events on the wire (docs/fork/PLAN.md section 6),
-// and one idempotency key per utterance (section 12).
+// read from frames recorded from the contract test's gateway (docs/fork/DECISIONS.md 48), and one
+// idempotency key per utterance (section 12).
 
 import Foundation
 import OVCore
@@ -61,37 +62,54 @@ struct ChatModelsTests {
     @Test("chat.send's ack and chat.abort's result decode")
     func replies() throws {
         let ack = try Fixtures.decode(ResponseFrame<ChatSendAck>.self, from: "frames/chat-send-ack.json")
-        #expect(ack.payload?.runId == "test-run-2")
+        #expect(ack.payload?.runId == "test-run-1")
         #expect(ack.payload?.status == "started")
         let abort = try Fixtures.decode(ResponseFrame<ChatAbortResult>.self, from: "frames/chat-abort-result.json")
         let result = try #require(abort.payload)
         #expect(result.isOk)
         #expect(result.aborted)
-        #expect(result.runIds == ["test-run-2"])
+        #expect(result.runIds == ["test-run-1"])
         let params = try JSONValue.parse(GatewayJSON.encoder().encode(
             ChatAbortParams(sessionKey: "agent:main:glasses", runId: "test-run-2")
         ))
         #expect(params == .object(["sessionKey": .string("agent:main:glasses"), "runId": .string("test-run-2")]))
     }
 
-    @Test("chat.history gives the in-flight run and the messages' text")
+    @Test("chat.history gives the in-flight run, and each message's text, run and id")
     func history() throws {
         let frame = try Fixtures.decode(ResponseFrame<ChatHistoryPage>.self, from: "frames/chat-history-inflight.json")
         let page = try #require(frame.payload)
         #expect(page.sessionKey == "agent:main:glasses")
         #expect(page.inFlightRun == ChatInFlightRun(
-            runId: "test-run-2",
-            text: "Your first meeting is at",
-            startedAt: 1_737_264_001_000
+            runId: "test-run-1",
+            text: "This is the contract test's canned answer. It",
+            startedAt: 1_737_264_014_116
         ))
         #expect(page.messages == [
-            ChatMessage(role: "user", text: "What's on today?"),
-            ChatMessage(role: "assistant", text: "Two meetings.")
+            ChatMessage(role: "user", text: "Contract test chat turn.", messageId: "test-message-1"),
+            ChatMessage(
+                role: "assistant",
+                text: Fixtures.cannedAnswer,
+                runId: "test-run-2",
+                messageId: "test-message-2"
+            ),
+            ChatMessage(role: "user", text: "Contract test drop turn.", messageId: "test-message-3")
         ])
         let params = try JSONValue.parse(GatewayJSON.encoder().encode(
             ChatHistoryParams(sessionKey: "agent:main:glasses", limit: 1)
         ))
         #expect(params == .object(["sessionKey": .string("agent:main:glasses"), "limit": .number(1)]))
+    }
+
+    @Test("Recorded history after a run ended offline holds its reply, found by run id")
+    func historyAfterOfflineEnd() throws {
+        let frame = try Fixtures.decode(ResponseFrame<ChatHistoryPage>.self, from: "frames/chat-history-finished.json")
+        let page = try #require(frame.payload)
+        #expect(page.inFlightRun == nil)
+        let replies = page.messages.filter { $0.role == "assistant" }
+        #expect(replies.map(\.runId) == ["test-run-1", "test-run-2", "test-run-3"])
+        #expect(page.reply(forRun: "test-run-3") == .text(Fixtures.cannedAnswer))
+        #expect(page.reply(forRun: "test-run-4") == .notFound)
     }
 
     @Test("History messages that can't be read are skipped, not fatal")
@@ -121,22 +139,29 @@ struct ChatModelsTests {
         #expect(page.inFlightRun == nil)
     }
 
-    @Test("Chat events decode by state, and an unknown state is kept, not fatal")
+    @Test("Recorded chat events decode by state, and an unknown state is kept, not fatal")
     func events() throws {
         let frames = try Fixtures.decode([EventFrame<ChatEvent>].self, from: "frames/chat-run.json")
         let events = frames.compactMap(\.payload)
-        try #require(events.count == 8)
-        #expect(events[0].kind == .status)
-        #expect(events[1].kind == .delta(
-            text: "It is",
+        try #require(events.count == frames.count && events.count >= 6)
+        #expect(events.allSatisfy { $0.runId == "test-run-1" && $0.sessionKey == "agent:main:glasses" })
+        #expect(frames.compactMap(\.seq) == Array(1...frames.count))
+        // Status events, then the first delta with the whole message so far, then appends.
+        let statuses = events.prefix { $0.kind == .status }.count
+        #expect(statuses >= 1)
+        #expect(events[statuses].kind == .delta(
+            text: "This",
             replace: false,
-            snapshot: ChatMessage(role: "assistant", text: "It is")
+            snapshot: ChatMessage(role: "assistant", text: "This")
         ))
-        #expect(events[2].kind == .delta(text: " 9.30 in", replace: false, snapshot: nil))
-        #expect(events[3].sessionKey == "agent:main:desk")
-        #expect(events[5].kind == .delta(text: "It is 9.30 in Chennai.", replace: true, snapshot: nil))
-        #expect(events[6].kind == .final(ChatMessage(role: "assistant", text: "It is 9.30 in Chennai.")))
-        #expect(events[6].seq == 5)
+        #expect(events[statuses + 1].kind == .delta(text: " is", replace: false, snapshot: nil))
+        // The gateway retracts the live text before final, which carries the whole reply.
+        #expect(events[events.count - 2].kind == .delta(
+            text: "",
+            replace: true,
+            snapshot: ChatMessage(role: "assistant", text: "")
+        ))
+        #expect(events[events.count - 1].kind == .final(ChatMessage(role: "assistant", text: Fixtures.cannedAnswer)))
 
         let others = """
         [

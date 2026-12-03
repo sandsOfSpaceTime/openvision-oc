@@ -1,24 +1,280 @@
 {
-  "type": "res",
-  "id": "history-1",
+  "id": "chat.history-2",
   "ok": true,
   "payload": {
-    "sessionKey": "agent:main:glasses",
-    "sessionId": "test-session-1",
+    "defaults": {
+      "agentRuntime": {
+        "cloudPlacementSupported": false,
+        "devicePlacementSupported": false,
+        "id": "auto",
+        "source": "implicit"
+      },
+      "communication": {
+        "receive": "always",
+        "send": "always"
+      },
+      "contextTokens": 128000,
+      "model": "fake-model",
+      "modelProvider": "fake",
+      "modelSelectionTarget": "session"
+    },
+    "deltaCursor": "test-deltaCursor-2",
+    "hasMore": false,
+    "inFlightRun": {
+      "events": [
+        {
+          "agentId": "main",
+          "data": {},
+          "runId": "test-run-1",
+          "seq": 6,
+          "sessionKey": "agent:main:glasses",
+          "stream": "assistant",
+          "ts": 1737264016177
+        }
+      ],
+      "runId": "test-run-1",
+      "startedAt": 1737264014116,
+      "text": "This is the contract test's canned answer. It"
+    },
     "messages": [
-      { "role": "user", "content": "What's on today?" },
       {
-        "role": "assistant",
+        "__openclaw": {
+          "chatRequestIdentity": "test-chatRequestIdentity-1",
+          "id": "test-message-1",
+          "idempotencyKey": "test-run-2:user",
+          "modelPromptProjection": {
+            "text": "Contract test chat turn.",
+            "version": 1
+          },
+          "recordTimestampMs": 1737264004456,
+          "seq": 1,
+          "transcriptPosition": {
+            "rawSeq": 1,
+            "source": "test-source-1"
+          },
+          "transport": {
+            "clients": [
+              {
+                "displayName": "OpenVision OC",
+                "id": "cli",
+                "mode": "cli"
+              }
+            ]
+          }
+        },
+        "content": "Contract test chat turn.",
+        "idempotencyKey": "test-run-2:user",
+        "role": "user",
+        "timestamp": 1737264000000
+      },
+      {
+        "__openclaw": {
+          "id": "test-message-2",
+          "recordTimestampMs": 1737264013365,
+          "runId": "test-run-2",
+          "seq": 2,
+          "transcriptPosition": {
+            "rawSeq": 6,
+            "source": "test-source-1"
+          }
+        },
+        "api": "openai-completions",
         "content": [
-          { "type": "thinking", "thinking": "Check the calendar." },
-          { "type": "text", "text": "Two meetings." }
-        ]
+          {
+            "text": "This is the contract test's canned answer. It arrives one word at a time, slowly enough that the probe can cut the socket halfway and check that nothing is doubled.",
+            "type": "text"
+          }
+        ],
+        "model": "fake-model",
+        "provider": "fake",
+        "responseId": "chatcmpl-fake-1",
+        "role": "assistant",
+        "stopReason": "stop",
+        "timestamp": 1737264006525,
+        "usage": {
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0,
+            "total": 0
+          },
+          "input": 11,
+          "output": 30,
+          "totalTokens": 41,
+          "usageReport": {
+            "state": "available"
+          }
+        }
+      },
+      {
+        "__openclaw": {
+          "chatRequestIdentity": "test-chatRequestIdentity-2",
+          "id": "test-message-3",
+          "idempotencyKey": "test-run-1:user",
+          "modelPromptProjection": {
+            "text": "Contract test drop turn.",
+            "version": 1
+          },
+          "recordTimestampMs": 1737264014198,
+          "seq": 3,
+          "transcriptPosition": {
+            "rawSeq": 7,
+            "source": "test-source-1"
+          },
+          "transport": {
+            "clients": [
+              {
+                "displayName": "OpenVision OC",
+                "id": "cli",
+                "mode": "cli"
+              }
+            ]
+          }
+        },
+        "content": "Contract test drop turn.",
+        "idempotencyKey": "test-run-1:user",
+        "provenance": {
+          "kind": "external_user"
+        },
+        "role": "user",
+        "timestamp": 1737264014116
       }
     ],
-    "inFlightRun": {
-      "runId": "test-run-2",
-      "text": "Your first meeting is at",
-      "startedAt": 1737264001000
-    }
-  }
+    "pendingInputs": {
+      "items": [],
+      "queuedCount": 0,
+      "total": 0
+    },
+    "sessionId": "test-session-1",
+    "sessionInfo": {
+      "abortedLastRun": false,
+      "activeLeafEntryId": "test-message-4",
+      "activeModel": "fake-model",
+      "activeModelProvider": "fake",
+      "activitySummary": {
+        "canEnsure": true,
+        "state": "unavailable"
+      },
+      "agentId": "main",
+      "agentRuntime": {
+        "cloudPlacementExecutionMode": "worker-turn",
+        "cloudPlacementSupported": true,
+        "devicePlacement": {
+          "consumesWorkerSlot": true,
+          "requiredNodeCommands": []
+        },
+        "devicePlacementSupported": true,
+        "id": "openclaw",
+        "source": "implicit"
+      },
+      "archived": false,
+      "chatType": "direct",
+      "childOwnerSessionKeys": [],
+      "classification": "direct",
+      "contextBudgetStatus": {
+        "contextTokenBudget": 128000,
+        "effectiveReserveTokens": 20000,
+        "estimatedPromptTokens": 15905,
+        "messageCount": 0,
+        "model": "fake-model",
+        "overflowTokens": 0,
+        "promptBudgetBeforeReserve": 108000,
+        "provider": "fake",
+        "remainingPromptBudgetTokens": 92095,
+        "reserveTokens": 20000,
+        "route": "fits",
+        "schemaVersion": 1,
+        "sessionId": "test-session-1",
+        "shouldCompact": false,
+        "source": "pre-prompt-estimate",
+        "toolResultReducibleChars": 0,
+        "unwindowedMessageCount": 0,
+        "updatedAt": 1737264006300
+      },
+      "contextTokens": 128000,
+      "createdAt": 1737264001845,
+      "createdVia": "operator",
+      "effectiveCommunication": {
+        "receive": "always",
+        "send": "always"
+      },
+      "effectiveFastMode": false,
+      "effectiveFastModeSource": "default",
+      "effectiveQueueMode": "steer",
+      "effectiveResponseUsage": "off",
+      "estimatedCostUsd": 0,
+      "expandedParticipants": [
+        {
+          "identity": {
+            "accountId": null,
+            "id": "cli",
+            "pluginId": null,
+            "senderKind": "unknown",
+            "type": "observation"
+          }
+        }
+      ],
+      "fastAutoOnSeconds": 60,
+      "hasActiveRun": true,
+      "hasBoard": false,
+      "inputTokens": 11,
+      "isBackground": false,
+      "isDock": false,
+      "isMain": false,
+      "key": "agent:main:glasses",
+      "kind": "direct",
+      "lastActivityAt": 1737264013585,
+      "lastInteractionAt": 1737264014149,
+      "lifecycleRevision": "test-revision-1",
+      "model": "fake-model",
+      "modelOverrideSource": null,
+      "modelProvider": "fake",
+      "outputTokens": 30,
+      "participantCount": 1,
+      "participants": [
+        {
+          "identity": {
+            "accountId": null,
+            "id": "cli",
+            "pluginId": null,
+            "senderKind": "unknown",
+            "type": "observation"
+          }
+        }
+      ],
+      "permissionModePending": false,
+      "pinned": false,
+      "placement": {
+        "createdAtMs": 1737264004895,
+        "generation": 0,
+        "state": "local",
+        "stateChangedAtMs": 1737264004895,
+        "updatedAtMs": 1737264015815
+      },
+      "runtimeSelectionLocked": false,
+      "sendDisabledReason": null,
+      "sessionId": "test-session-1",
+      "sessionModelRevision": "test-sessionModelRevision-1",
+      "sharingRole": "owner",
+      "sidebarRoot": false,
+      "snapshotAt": 1737264017650,
+      "startedAt": 1737264016034,
+      "status": "running",
+      "systemSent": true,
+      "totalTokens": 11,
+      "totalTokensFresh": true,
+      "unread": true,
+      "updatedAt": 1737264016072,
+      "usageReport": {
+        "state": "available"
+      },
+      "visibility": "shared"
+    },
+    "sessionKey": "agent:main:glasses",
+    "totalMessages": 3
+  },
+  "type": "res"
 }
