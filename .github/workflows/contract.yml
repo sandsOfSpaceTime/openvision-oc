@@ -1,0 +1,103 @@
+name: Contract test
+
+# OpenVision OC: OVCore's GatewayClient against a real, throwaway OpenClaw gateway at
+# .openclaw-version (docs/fork/PLAN.md section 12, layer 3; decisions 41-51). Linux only, so a
+# pull request never waits for a Mac runner. Tools/gateway-probe/contract/run.sh does all of it;
+# run it the same way on a PC with Docker. This workflow also holds the checks that would wake the
+# macOS job if they were in ci.yml (decision 44): the tests for needs_macos.sh, and SwiftLint on
+# the probe. Session 1.2 makes testflight.yml's upload wait for it through workflow_call
+# (decision 42). Every action is pinned to a full commit SHA.
+
+on:
+  pull_request:
+    paths:
+      - Packages/OVCore/**
+      - Tools/gateway-probe/**
+      - .openclaw-version
+      - .github/workflows/contract.yml
+      - .github/scripts/needs_macos.sh
+      - .github/scripts/needs_macos_test.sh
+  push:
+    branches: [main]
+    paths:
+      - Packages/OVCore/**
+      - Tools/gateway-probe/**
+      - .openclaw-version
+      - .github/workflows/contract.yml
+      - .github/scripts/needs_macos.sh
+      - .github/scripts/needs_macos_test.sh
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: needs_macos.sh tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test needs_macos.sh
+        run: bash .github/scripts/needs_macos_test.sh
+
+  lint:
+    name: SwiftLint (Tools/gateway-probe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: SwiftLint
+        # The root rules on the probe's sources: .swiftlint.yml with its included paths swapped.
+        # Only errors fail it.
+        run: |
+          set -euo pipefail
+          { sed '/^included:/,/^$/d' .swiftlint.yml; printf 'included:\n  - Tools/gateway-probe/Sources\n'; } \
+            > .swiftlint-probe.yml
+          docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 \
+            lint --no-cache --config .swiftlint-probe.yml --reporter github-actions-logging
+
+  contract:
+    name: Gateway contract (OpenClaw at .openclaw-version)
+    runs-on: ubuntu-latest
+    # A cold run (image, OpenClaw install, probe build) takes about 10 minutes, a warm one about 5;
+    # GitHub's default limit is 6 hours. run.sh also times out every step.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache npm, the OpenClaw install and the probe build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/contract-cache
+          key: contract-${{ hashFiles('.openclaw-version', 'Tools/gateway-probe/Package.resolved', 'Tools/gateway-probe/contract/Dockerfile') }}
+          restore-keys: contract-
+
+      - name: Run the contract test
+        env:
+          CONTRACT_CACHE: ${{ runner.temp }}/contract-cache
+        run: bash Tools/gateway-probe/contract/run.sh
+
+      - name: Upload the frames and logs
+        # Tokens are redacted from the frames, and run.sh fails if any token appears in these files.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: contract-frames-and-logs
+          path: Tools/gateway-probe/contract/out/
+          retention-days: 7
+          if-no-files-found: ignore

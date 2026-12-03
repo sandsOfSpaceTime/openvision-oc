@@ -1,0 +1,6 @@
+# OpenVision OC: the root .gitignore ignores every Package.resolved; this one is committed, so
+# the probe's packages are pinned (docs/fork/DECISIONS.md 44).
+!Package.resolved
+/.build/
+/contract/out/
+/contract/.cache/

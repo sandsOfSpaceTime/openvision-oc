@@ -99,18 +99,20 @@ Apple says [enrollment in India is only available through the Apple Developer ap
 
 - Git, Node.js (for a one-off test-vector script in session 2.1), Claude Code and the GitHub CLI (`gh`).
 - OpenSSL, from Git for Windows or WSL. Only needed if CI falls back to manual signing (section 4).
-- Optional: WSL2 with Ubuntu and the Swift toolchain, so Claude Code can run the fork's platform-neutral tests locally.
+- Docker Desktop, so Claude Code can run the fork's platform-neutral tests locally in the official Swift image.
 
 **OpenClaw on the VPS**
 
+The commands below use `$OC` for your OpenClaw container's name. Set it once in each VPS shell: `OC=<the name docker ps shows>`.
+
 | Item | Why | Verify (prints only the answer) |
 | --- | --- | --- |
-| OpenClaw 2026.10.10 or later | Speaks gateway protocol v4, which the fork targets | `docker exec openclaw-8i1a-openclaw-1 openclaw --version` |
-| Token auth on the gateway | Used once, for pairing | `docker exec openclaw-8i1a-openclaw-1 openclaw config get gateway.auth.mode` prints `token` |
-| Gateway port published on loopback only | Tailscale Serve on the host proxies to it; nothing else should reach it | `p=$(docker port openclaw-8i1a-openclaw-1 18789 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| (echo "$p" \| grep -q '^127.0.0.1:' && echo "loopback only" \|\| echo "all interfaces")` |
+| OpenClaw 2026.11.3, the version in `.openclaw-version` | The release the app is tested against. Before upgrading the VPS, bump `.openclaw-version` and let the contract test pass | `docker exec "$OC" openclaw --version` |
+| Token auth on the gateway | Used once, for pairing | `docker exec "$OC" openclaw config get gateway.auth.mode` prints `token` |
+| Gateway port published on loopback only | Tailscale Serve on the host proxies to it; nothing else should reach it | `p=$(docker port "$OC" 18789 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| (echo "$p" \| grep -q '^127.0.0.1:' && echo "loopback only" \|\| echo "all interfaces")` |
 | A Tailscale Serve HTTPS route to the gateway, e.g. port 18443 | Gives the phone a `wss://` URL inside your tailnet | `tailscale serve status --json \| grep -q '"18443"' && echo "route present" \|\| echo "no route"` |
-| A vision model for images (`agents.defaults.imageModel`) | Photos from the glasses need a model that can see | `docker exec openclaw-8i1a-openclaw-1 openclaw config get agents.defaults.imageModel` is not empty |
-| The ops dashboard MCP server connected | Dashboard voice commands go through OpenClaw's existing tools | `docker exec openclaw-8i1a-openclaw-1 openclaw mcp status` lists it as healthy |
+| A vision model for images (`agents.defaults.imageModel`) | Photos from the glasses need a model that can see | `docker exec "$OC" openclaw config get agents.defaults.imageModel` is not empty |
+| The ops dashboard MCP server connected | Dashboard voice commands go through OpenClaw's existing tools | `docker exec "$OC" openclaw mcp status` lists it as healthy |
 
 If the container's port isn't 18789, read it first with `openclaw config get gateway.port` and use that number. Decide separately whether the gateway should stay reachable through Traefik on the public internet; the fork never uses that route.
 
@@ -131,7 +133,7 @@ Claude Code writes the code on your ThinkPad, GitHub's macOS runners compile, te
 
 **The loop**
 
-1. Claude Code changes code on a branch. It runs the platform-neutral unit tests locally (WSL Swift) where it can.
+1. Claude Code changes code on a branch. It runs the platform-neutral unit tests locally, in Docker with the official Swift image.
 2. Pushing the branch runs CI on `macos-26` with Xcode 26.6: build, then unit tests on an iOS simulator.
 3. Merging to `main` or running the workflow by hand archives, signs and uploads the build to TestFlight.
 4. TestFlight on your iPhone offers the new build, usually within 10 to 30 minutes of the upload.
@@ -162,6 +164,7 @@ Claude Code writes the code on your ThinkPad, GitHub's macOS runners compile, te
 - Cache Swift packages and DerivedData by the hash of `project.yml` and `Package.resolved`. The MLX, Kokoro and Meta toolkit checkouts are the slow part of a cold build.
 - Install Apple's Metal toolchain on the runner if it is missing (`xcodebuild -downloadComponent MetalToolchain`): the on-device model code compiles Metal shaders.
 - Pull requests build and test only; TestFlight uploads run on `main` or by hand. Set the build number from the run number so every upload is unique.
+- GitHub's macOS arm64 runners are often short of capacity, so a macOS job can queue for a long time or be cancelled. The macOS job runs only when a change can affect the app (`.github/scripts/needs_macos.sh` decides), and everything that can run on Linux does: the `OVCore` tests and the gateway contract test.
 
 **Debugging without Xcode**
 
@@ -252,7 +255,7 @@ Arrows are the paths data takes at run time. The dotted route through Traefik ex
 
 ## 6. OpenClaw integration design
 
-The fork connects to OpenClaw as an operator client speaking gateway protocol v4 over `wss://` through Tailscale Serve. It proves who it is with an Ed25519 device key, pairs once using your shared gateway token, and from then on uses only its own device token, which you can revoke. This follows OpenClaw's own guide for third-party clients; port the details from the MIT-licensed `OpenClawKit` Swift package rather than inventing them.
+The fork connects to OpenClaw as an operator client speaking gateway protocol v4 over `wss://` through Tailscale Serve. It proves who it is with an Ed25519 device key, pairs once using your shared gateway token, and from then on uses only its own device token, which you can revoke. This follows OpenClaw's own guide for third-party clients; port the details from the MIT-licensed `OpenClawKit` Swift package rather than inventing them. The target is OpenClaw 2026.11.3, pinned in `.openclaw-version`. Where OpenClaw's code at that tag corrected this section, `docs/fork/DECISIONS.md` (rows 29 to 40) says why.
 
 **Connect parameters**
 
@@ -261,13 +264,15 @@ The fork connects to OpenClaw as an operator client speaking gateway protocol v4
 | `minProtocol` / `maxProtocol` | 4 / 4 | Operator clients must include the current protocol; upstream sends 3 |
 | `client.id` / `client.mode` | `cli` / `cli` | Both come from closed lists in the protocol schema; anything else is rejected |
 | `client.displayName` | `OpenVision OC` | How the device shows up in `openclaw devices list` |
+| `client.version` | The app's version | The schema at 2026.11.3 requires it |
 | `client.platform` / `deviceFamily` | `ios` / `iPhone` | Both are bound into the v3 signature |
-| `client.timeZone` | `Asia/Kolkata` | Lets the agent resolve "tomorrow" correctly |
+| `client.timeZone` | The phone's current zone, such as `Asia/Kolkata` | Lets the agent resolve "tomorrow" correctly, wherever you are |
 | `role` | `operator` | A chat client, not a node |
 | `scopes` | `operator.read`, `operator.write` | Enough for `chat.send`, `chat.history` and subscriptions. No admin, pairing or approvals |
 | `caps` | `chat-only-assistant-text` | The app reads replies only from the `chat` stream, so the gateway skips the duplicate `agent` text events |
 | `device` | `id`, `publicKey`, `signature`, `signedAt`, `nonce` | Required for every WebSocket client |
-| `auth.token` | Shared token on the first pairing only, then the device token | The shared token is never stored |
+| `auth.token` | The shared gateway token, only while pairing | The shared token is never stored |
+| `auth.deviceToken` | The device token, on every connect after pairing | Where OpenClaw's own client sends it, so a revoked device token gets its own error code |
 
 **Device identity**
 
@@ -278,10 +283,10 @@ The fork connects to OpenClaw as an operator client speaking gateway protocol v4
 **Handshake, every connect**
 
 1. Open the socket and wait for the `connect.challenge` event, which carries `nonce` and `ts`. Give up after 30 seconds.
-2. Build the v3 payload below. `token` is whatever goes in `auth.token`; platform and device family are lowercased.
+2. Build the v3 payload below. `token` is `auth.token` if the connect sends one, else `auth.deviceToken`, else empty. Platform and device family are trimmed, and only A to Z is lowercased.
 3. Sign the UTF-8 bytes with the device key and base64url-encode the signature.
-4. Send `connect` with `device.signedAt` set to the challenge `ts` and the same nonce.
-5. On `hello-ok`, store `auth.deviceToken` and `auth.scopes` when new. Keep `policy.tickIntervalMs`, `policy.maxPayload` and `policy.attachments` for this connection.
+4. Send `connect` with `device.signedAt` set to the challenge `ts` and the same nonce. The gateway accepts a signature within 2 minutes of its own clock, so a wrong phone clock doesn't matter.
+5. On `hello-ok`, store `auth.deviceToken` and `auth.scopes` when new, and reset the backoff to 1 s. Keep `policy.tickIntervalMs`, `policy.maxPayload` and `policy.attachments` for this connection.
 
 ```
 v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>|<nonce>|ios|iphone
@@ -290,10 +295,10 @@ v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>
 **First pairing (one time)**
 
 1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only.
-2. The gateway answers `PAIRING_REQUIRED` with a request id. The app shows it and keeps retrying while `recommendedNextStep` is `wait_then_retry`.
-3. On the VPS, approve that exact request: `docker exec openclaw-8i1a-openclaw-1 openclaw devices list`, then `openclaw devices approve <requestId>` the same way.
-4. The app reconnects, stores the device token in the Keychain and wipes the shared token from memory.
-5. To cut access later: `openclaw devices revoke --device <deviceId> --role operator`, or `openclaw devices remove <deviceId>`.
+2. The gateway answers `PAIRING_REQUIRED` with a request id, and the app shows it on a waiting screen. While that screen is open in the foreground, the app tries again every few seconds; a repeat connect from the same device keeps the same request and restarts its 5-minute expiry. If the request id changes, the earlier request expired or was rejected: the screen stops trying and says a new request is waiting.
+3. On the VPS, approve that exact request: `docker exec "$OC" openclaw devices list`, then `docker exec "$OC" openclaw devices approve <requestId>`.
+4. The app reconnects, stores the device token in the Keychain and wipes the shared token from memory. From then on it connects with only the device token, in `auth.deviceToken`.
+5. To cut access later: `docker exec "$OC" openclaw devices revoke --device <deviceId> --role operator`, or `docker exec "$OC" openclaw devices remove <deviceId>`.
 
 **Sending a turn**
 
@@ -304,16 +309,30 @@ v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>
 
 **Receiving the reply**
 
-- Read only `chat` events for the session. `state: "delta"` appends `deltaText`. The first frame of a run includes a full `message` snapshot that already contains the delta, so don't add it twice. `replace: true` means `deltaText` replaces the whole text.
+- Read only `chat` events for the session; runs that ended, or that a newer run replaced, are ignored. A delta's `message` snapshot, when present, is the whole text so far, its own delta included, so it replaces the text. Otherwise `replace: true` replaces and any other delta appends. An append to a run whose text isn't known yet, after a reconnect, fetches `chat.history` and adopts its `inFlightRun`.
 - `final`, `aborted` and `error` carry the complete message. On `error`, speak a short version of `errorMessage`.
 - Feed text to TTS sentence by sentence as deltas arrive; don't wait for `final`.
 - Barge-in: call `chat.abort` with the active `runId` when you talk over a reply.
 
 **Staying connected**
 
-- If nothing arrives for twice `tickIntervalMs`, close with code 4000 and reconnect. Back off from 1 s to 30 s with jitter, the same as OpenClaw's reference client.
+- If nothing arrives for twice `tickIntervalMs`, close with code 4000 and reconnect. Back off from 1 s, doubling to 30 s, each delay up to 20 % above its step (25 to 30 s at the cap), as OpenClaw's reference client does. A server's `retryAfterMs` is a floor, even above 30 s.
 - After every reconnect, call `chat.history` for the session. If `inFlightRun` is present, adopt its `runId` and text and keep speaking from there, so a reply interrupted by a network drop still arrives.
-- Error codes drive the UI: `PAIRING_REQUIRED` shows the approval prompt; `AUTH_TOKEN_MISMATCH` and `AUTH_SCOPE_MISMATCH` stop retrying and ask you to pair again; `OPERATOR_ACCESS_DENIED` keeps retrying with backoff.
+- Each connect error leads to one action, in the table below. Only "retry" reconnects by itself.
+
+**Connect errors**
+
+| Error code | What the app does |
+| --- | --- |
+| `PAIRING_REQUIRED` | Shows the request on the waiting screen (first pairing, step 2) |
+| `AUTH_DEVICE_TOKEN_MISMATCH`, `AUTH_SCOPE_MISMATCH`, `PAIRING_EXPIRED` | Pair again: drop the device token, keep the key so the device id stays the same, and wait for you to start pairing |
+| `AUTH_TOKEN_MISMATCH`, `AUTH_TOKEN_MISSING` | Stop: the shared gateway token is wrong or missing, which can only happen while pairing |
+| `PAIRING_REJECTED` | Stop: someone rejected this device on the gateway |
+| `OPERATOR_ACCESS_DENIED` | Stop: the gateway's operator access policy refuses this device until an administrator changes it |
+| `AUTH_RATE_LIMITED` | Stop: too many failed attempts |
+| `PROTOCOL_MISMATCH`, `CLIENT_VERSION_MISMATCH` | Stop: update the app |
+| Password, bootstrap-token, identity-header, verified-user and Control UI codes, `DEVICE_IDENTITY_REQUIRED`, `AUTH_TOKEN_NOT_CONFIGURED` | Stop: the gateway wants a kind of sign-in this app doesn't support |
+| Any other code, or none | Retry with backoff, with the server's `retryAfterMs` as the floor |
 
 ## 7. Voice pipeline
 
@@ -501,9 +520,9 @@ Fork upstream and keep the fork easy to rebase: new code goes in its own folders
 
 ```
 OpenVision/OC/                    all new app code for the fork
-  Gateway/                        OpenClaw protocol v4 client in the app
-    DeviceIdentity.swift          loads or creates the device key in SecretStore
-    GatewayClient.swift           socket, challenge, connect, ticks, reconnect (an actor)
+  Gateway/                        the app's side of the OpenClaw connection
+    DeviceKeyStore.swift          the device key and device token, in SecretStore
+    GatewayService.swift          runs OVCore's GatewayClient: network changes, app lifecycle
     PairingFlow.swift             first pairing and its UI states
   Voice/
     PocketModeController.swift    drives the state machine in section 7
@@ -516,15 +535,19 @@ OpenVision/OC/                    all new app code for the fork
   Security/SecretStore.swift      the only code that touches the Keychain
 Packages/OVCore/                  pure Swift, no Apple-only frameworks
   Sources/OVCore/                 signing, protocol models, chat-stream reducer,
-                                  wake-phrase matcher, backoff, state machine,
-                                  the WebSocket transport protocol
-  Tests/OVCoreTests/              runs with `swift test` on Linux/WSL and macOS
+                                  gateway client (an actor) and its WebSocket
+                                  transport, wake-phrase matcher, backoff,
+                                  state machine
+  Tests/OVCoreTests/              runs with `swift test` on Linux (Docker) and macOS
+  Tests/Vectors/                  signing vectors, the Node script that makes them,
+                                  and frames recorded by the contract test
 Tools/
   gateway-probe/                  contract-test client for a real gateway (section 12)
-  vectors/                        one-off Node script that makes signing test vectors
 .github/workflows/
-  ci.yml                          build, simulator and UI tests, contract test (macos-26)
+  ci.yml                          build, simulator and UI tests (macos-26), only
+                                  when a change can affect the app
   core-tests.yml                  OVCore tests on Linux, fast and nearly free
+  contract.yml                    gateway contract test on Linux (section 12)
   testflight.yml                  archive, sign, check, upload; also monthly
 docs/fork/
   PLAN.md                         this plan
@@ -565,35 +588,37 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 
 | Layer | Runs on | Covers | Runs when |
 | --- | --- | --- | --- |
-| 1. `OVCore` unit tests | ThinkPad (WSL) and a Linux CI job | Signing payload, device id, chat-stream handling, wake-phrase matching, backoff, the Pocket-mode state machine | Every push; must pass to merge |
-| 2. App tests on the iOS simulator | macOS CI | Gateway client against a scripted fake, `SecretStore`, upstream's existing tests | Every push; must pass to merge |
-| 3. Gateway contract test | CI, against a real OpenClaw at the VPS's version | A probe pairs, connects, streams a reply, survives a dropped connection and is refused after revoke | Changes to `Gateway/` or `OVCore`, and before every upload |
+| 1. `OVCore` unit tests | ThinkPad (Docker) and a Linux CI job | Signing payload, device id, chat-stream handling, the gateway client on a scripted transport, wake-phrase matching, backoff, the Pocket-mode state machine | Every push; must pass to merge |
+| 2. App tests on the iOS simulator | macOS CI | The app's gateway wiring and pairing flow, `SecretStore`, upstream's existing tests | Pushes that can affect the app; must pass to merge |
+| 3. Gateway contract test | Linux CI, against a throwaway OpenClaw at `.openclaw-version` | A probe pairs, connects, streams a reply, survives a dropped connection and is refused after revoke | Changes to `OVCore`, the probe or its workflow, and before every upload |
 | 4. Glasses UI tests with Meta's mock device | macOS CI simulator | Registration, camera permission, photo capture, glasses taken off, "SDK too old" | Changes to `Glasses/` or `Voice/` |
 | 5. Device checklist | Your iPhone and glasses | Audio route, wake word, latency, Pocket mode, battery, telemetry | Each build that changes voice, glasses or gateway code; the full list before a phase is called done |
 
 **Layer 1: `OVCore` tests that must exist**
 
-- **Signing golden vectors.** Ed25519 signatures are deterministic, so a fixed private key, nonce, timestamp and token always give the same payload string, device id and signature. Generate the expected values once with Node's own crypto (an independent implementation), commit them as fixtures, and require the Swift output to match byte for byte.
+- **Signing golden vectors.** Ed25519 as RFC 8032 defines it is deterministic, so a fixed private key, nonce, timestamp and token always give the same payload string, device id and signature. Generate the expected values once with Node's own crypto (an independent implementation), commit them as fixtures, and require the Swift output to match byte for byte on Linux, where swift-crypto signs that way. CryptoKit randomizes its signatures, so on Apple platforms the tests check that each signature verifies.
 - **Encoding traps.** The device id hashes the raw 32-byte public key, not its DER form; base64url has no padding; platform and device family are lowercased in the payload only.
 - **Chat-stream handling.** The first frame's snapshot plus its delta isn't doubled; `replace: true` replaces; `final`, `aborted` and `error` end the run; events for another session or an older run are ignored; deltas after `final` are dropped. Use frames recorded by the contract test (with their text replaced) as fixtures.
+- **Gateway client.** On a scripted transport and a test clock, so nothing sleeps: no challenge within 30 s, a tick timeout leading to close code 4000 and a reconnect, `chat.history` returning an `inFlightRun` that is adopted, the device token stored on `hello-ok`, and each connect error's action from section 6.
 - **Sentence splitting for speech.** Abbreviations ("e.g.", "Dr."), decimals ("4.5 hours"), times ("9.30"), rupee amounts ("₹8,700") and list items must not split mid-sentence.
 - **Wake-phrase matching.** Normalisation, a phrase split across partial results, a partial result the recognizer later revises, words after the phrase kept, and the 2-second cooldown.
 - **Pocket-mode state machine.** A table-driven test of every state and event pair in section 7, including a phone call, glasses taken off and a lost connection in each state.
-- **Backoff.** 1 s doubling to 30 s with jitter, from a seeded random generator so the test is repeatable, and reset after a stable connection.
-- **Error mapping and retries.** Each gateway error code leads to retry, wait or pair again (section 6); a retry after a lost acknowledgement reuses its `idempotencyKey`; a new utterance gets a new one.
+- **Backoff.** 1 s doubling to 30 s with jitter, from a seeded random generator so the test is repeatable, reset after each `hello-ok`, and a server's `retryAfterMs` as a floor, even above 30 s.
+- **Error mapping and retries.** Each gateway error code leads to retry, wait, pair again or stop (section 6's table); a retry after a lost acknowledgement reuses its `idempotencyKey`; a new utterance gets a new one.
 
 **Layer 2: app tests on the simulator**
 
-- `GatewayClient` talks through a small `GatewayTransport` protocol, so tests can script frames: challenge, `hello-ok`, deltas, `final`. Cases: no challenge within 30 s, a tick timeout leading to close code 4000 and a reconnect, and `chat.history` returning an `inFlightRun` that is adopted.
+- The app's side of the gateway, with `OVCore`'s `GatewayClient` on a scripted transport: the pairing flow's screens and states, including the waiting screen's retries, and reconnecting when the network returns.
 - `SecretStore`: write, read, delete, "Forget everything", and the accessibility class on every item.
 - Upstream's 11 test files keep passing. If one only tests a hidden backend, disable it with a line in `DECISIONS.md` saying why.
 
 **Layer 3: gateway contract test**
 
-- A small command-line probe, `Tools/gateway-probe`, uses the same `OVCore` code and WebSocket transport as the app. Run it on the macOS runner, where it gets the same `URLSessionWebSocketTask` as iOS.
-- CI installs OpenClaw at the version in one file, `.openclaw-version` (for example `npm install -g openclaw@2026.10.10 --allow-scripts=openclaw`, Node 24), and starts a throwaway gateway on loopback with token auth (`openclaw gateway run --dev --allow-unconfigured --bind loopback --auth token`; confirm the flags with `--help` at the pinned version).
+- A small Swift command-line probe, `Tools/gateway-probe`, drives `OVCore`'s `GatewayClient`: the same connection code the app runs. It runs on a Linux runner, because GitHub's Mac runners are often short of capacity and OpenClaw itself runs on Linux. It uses the app's `URLSessionWebSocketTask` transport where that works on Linux, otherwise a swift-nio one; the simulator and device tests then cover the app's transport.
+- CI installs OpenClaw at the version in one file, `.openclaw-version` (for example `npm install -g openclaw@2026.11.3 --allow-scripts=openclaw`, Node 24), and starts a throwaway gateway on loopback with token auth (`openclaw gateway run --dev --allow-unconfigured --bind loopback --auth token`; confirm the flags with `--help` at the pinned version).
 - A fake OpenAI-compatible model (a short script that streams a canned answer) is registered as a custom provider, so a real streamed reply flows with no API key and no cost.
-- The probe connects with the shared token and gets `PAIRING_REQUIRED`. CI approves that exact request id, then the probe reconnects with its device token, sends a turn, checks the deltas and `final`, drops the socket mid-reply, reconnects and adopts the in-flight run. Last, CI revokes the device and the probe checks that it stops retrying.
+- The probe connects with the shared token and gets `PAIRING_REQUIRED`; a second try before approval gets the same request id. CI approves that exact request id, then the probe reconnects with only its device token, sends a turn, checks the deltas and `final`, drops the socket mid-reply, reconnects and adopts the in-flight run. A wrong shared token must stop it. Last, CI revokes the device and the probe checks that it stops without retrying.
+- The frames this run records, from the throwaway gateway only and with text, ids, tokens and timestamps replaced, are the fixtures for the layer-1 reducer tests.
 - Before upgrading OpenClaw on the VPS, bump `.openclaw-version` and let CI run. You learn whether the app still works with the new gateway before your phone does.
 
 **Layer 4: glasses UI tests with Meta's mock device**
@@ -607,7 +632,7 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 | Gate | Where | Blocks |
 | --- | --- | --- |
 | Layers 1, 2 and 4 green | `core-tests.yml`, `ci.yml` | Merge |
-| Contract test green | `ci.yml`, path-filtered; always in `testflight.yml` | Merge and upload |
+| Contract test green | `contract.yml`, path-filtered; `testflight.yml` waits for it | Merge and upload |
 | Built app's `Info.plist`: no `NSAllowsArbitraryLoads`; `MWDAT > Analytics > OptOut` is YES | `testflight.yml`, checked with PlistBuddy on the archive | Upload |
 | Release build doesn't link `MWDATMockDevice` | `testflight.yml` | Upload |
 | No secrets in the repo (gitleaks) | Every push | Merge |
@@ -646,13 +671,13 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes.
+Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment is pending, the sessions that need no Mac run first (2.1, done; 2.2; then 3.1), and 1.2 and 1.3 follow once the account is active.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
 | 0 · Prerequisites, done by you | The checklist in section 3; no Claude Code session yet | Section 3 verified; `PLAN.md` and `CLAUDE.md` on `main` |
 | 1 · Foundation | 1.1 fork and CI · 1.2 TestFlight · 1.3 toolkit and Diagnostics | TestFlight build installs; glasses register; logs export |
-| 2 · OpenClaw connection | 2.1 protocol core · 2.2 contract test · 2.3 app client | Paired, typed chat streams; D2 to D4 and D13 pass |
+| 2 · OpenClaw connection | 2.1 protocol core · 2.2 gateway client and contract test · 2.3 app client | Paired, typed chat streams; D2 to D4 and D13 pass |
 | 3 · Voice and Pocket mode | 3.1 voice logic · 3.2 voice in the app · 3.3 Pocket mode | Wake, latency and pocket targets met; D5 to D11, D14, D15 pass |
 | 4 · Camera and dashboard | 4.1 photos and glasses state · 4.2 voice skill and dashboard | Photos and dashboard by voice: D12, D16, D17 pass |
 | 5 · Hardening | 5.1 hardening · 5.2 experiments, only if the data asks | v1 done: all 20 device tests pass on the same build |
@@ -661,7 +686,7 @@ Read it top to bottom: a phase's sessions run in order, and its gate must pass b
 
 **How every session runs**
 
-1. Start Claude Code in the fork's folder and paste the session's prompt. For the larger sessions (1.1, 2.3, 3.2 and 3.3), switch Claude Code to plan mode first, so it shows its plan before editing.
+1. Start Claude Code in the fork's folder and paste the session's prompt. For the larger sessions (1.1, 2.2, 2.3, 3.2 and 3.3), switch Claude Code to plan mode first, so it shows its plan before editing.
 2. Claude Code reads `CLAUDE.md` and the plan sections the prompt names, works on the branch the prompt names, runs the `OVCore` tests locally, pushes, and watches CI with `gh run watch` until every check is green.
 3. It opens a pull request. You read the summary and merge; from session 1.2 on, that uploads a TestFlight build.
 4. You run the device tests it lists, export the diagnostics log into the fork's `diagnostics/` folder (ignored by git), and record the results in `docs/fork/DEVICE-TESTS.md`.
@@ -802,6 +827,7 @@ to register the glasses with the new build and what to check.
 
 - Goal: everything that must match OpenClaw byte for byte, tested on the ThinkPad.
 - Done when: the `OVCore` tests pass on Linux and macOS, including the golden vectors.
+- Status: done in PR #3, merged on 2 December 2026, with the tests passing on Linux; the first macOS build of this code comes with the first pull request that runs the macOS job. Decisions 29 to 40 in `docs/fork/DECISIONS.md` record where it differs from the prompt below.
 
 ```
 Read CLAUDE.md and docs/fork/PLAN.md sections 6, 11 and 12. Create
@@ -832,36 +858,68 @@ THIRD_PARTY_NOTICES.md. Run swift test in WSL, push, watch CI until green,
 open a PR.
 ```
 
-**Session 2.2 · Gateway contract test**
+**Session 2.2 · Gateway client and contract test**
 
-- Goal: prove the Swift code against a real OpenClaw gateway in CI, before any of it reaches the phone.
-- Done when: the contract-test job is green: pairing, a streamed reply, reconnecting into the in-flight run, and refusal after revoke.
+- Goal: the connection logic as tested `OVCore` code, proven against a real OpenClaw gateway on a Linux runner before any of it reaches the phone.
+- Done when: the `OVCore` tests and the contract-test job are green, with no macOS job: pairing, a streamed reply, reconnecting into the in-flight run, and refusal after revoke.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 6 and 12 (layer 3). On a
-branch named s2.2-contract:
+Read CLAUDE.md, docs/fork/PLAN.md sections 6, 11 and 12 (layers 1 and 3)
+and docs/fork/DECISIONS.md rows 29 to 40. On a branch named
+s2.2-gateway-client, with no app code:
 
-1. A GatewayTransport protocol in OVCore, with a URLSessionWebSocketTask
-   implementation for Apple platforms.
-2. Tools/gateway-probe, a macOS command-line tool built on OVCore that:
-   connects with a shared token; on PAIRING_REQUIRED prints only the request
-   id and waits; after approval reconnects with its device token; sends a
-   chat turn and prints the streamed text; drops the socket mid-reply,
-   reconnects and adopts the in-flight run from chat.history; exits
-   non-zero on any failure.
-3. A contract-test job on a macOS runner: install Node 24 and OpenClaw at
-   .openclaw-version; start a throwaway gateway on loopback with token auth;
-   register a fake OpenAI-compatible model served by a short local script
-   that streams a canned answer; run the probe; approve its exact request id
-   with openclaw devices approve; check the reply; then revoke the device
-   and check that the probe stops retrying.
-4. Save the recorded frames, with their text replaced, as OVCore fixtures,
-   and add reducer tests that use them.
+1. .openclaw-version containing 2026.11.3. Read OpenClaw's code and docs at
+   that tag in a scratch folder outside the repo instead of guessing.
+2. In Packages/OVCore, on the 2.1 code:
+   - GatewayTransport, a small protocol for the socket, and a
+     URLSessionWebSocketTask implementation of it.
+   - GatewayClient, an actor: wait 30 s for the challenge, connect,
+     hello-ok, ticks (close with code 4000 after twice tickIntervalMs of
+     silence), backoff and reconnect, chat.send with ChatTurn's keys, chat
+     events through ChatStreamReducer, chat.history adoption after a
+     reconnect, chat.abort, and section 6's connect-error table. It keeps
+     the device token through a small protocol the app implements in 2.3,
+     and takes an injectable clock so no test sleeps.
+   - Layer-1 tests for it on a scripted transport and a test clock.
+3. Tools/gateway-probe: a Swift command-line package that depends on OVCore
+   by path and drives GatewayClient against a real gateway. It takes the
+   URL and the shared token from environment variables, never prints a
+   token, and writes every frame it sends and receives, tokens redacted,
+   to a JSONL file.
+4. A contract-test workflow on ubuntu-latest: Node 24 and OpenClaw at
+   .openclaw-version, a throwaway gateway on loopback with token auth, and
+   a fake OpenAI-compatible model, served by a short local script, that
+   streams a canned answer slowly enough to cut mid-reply. The probe shows:
+   - a second connect before approval gets the same requestId;
+   - after CI approves that exact request, it connects with only
+     auth.deviceToken;
+   - a turn streams deltas and a final;
+   - after the socket drops mid-reply, it reconnects, adopts the in-flight
+     run and ends with the complete text, nothing doubled;
+   - a wrong shared token stops it with gatewayTokenWrong;
+   - after CI revokes the device, it stops and doesn't retry.
+   Run it on pull requests that touch OVCore, Tools/gateway-probe,
+   .openclaw-version or the workflow. Put the steps in one script that CI
+   calls. If it's practical, also run it in Docker on my PC before pushing.
+5. Replace the hand-written frames in Packages/OVCore/Tests/Vectors/frames
+   with frames recorded from that throwaway gateway (never from my real
+   one), with text, ids, tokens and timestamps swapped for stable
+   placeholders, and point the reducer tests at them.
+6. Teach .github/scripts/needs_macos.sh that Tools/gateway-probe,
+   .openclaw-version, the contract workflow and the script itself don't
+   need the macOS job, with tests for the script. This PR must not wait for
+   a Mac runner.
 
-Check OpenClaw's docs at that version for the gateway flags and the
-custom-provider config instead of guessing. Run the job on pull requests
-that touch OVCore or OpenVision/OC/Gateway, and in testflight.yml. Push,
-watch CI until the contract job is green, open a PR.
+First check whether URLSessionWebSocketTask works on Linux in the
+swift:6.3.3-noble image; it needs a libcurl built with WebSocket support.
+If it does, the probe uses that transport too. If not, give the probe a
+swift-nio WebSocket transport inside Tools/gateway-probe only, keep OVCore
+free of new dependencies, and add a DECISIONS.md row. testflight.yml
+doesn't exist yet, so add a row saying session 1.2 makes uploads wait for
+the contract job.
+
+Push, watch only the Linux checks and the contract job until green, and
+open a PR. Nothing to test on the phone this session.
 ```
 
 **Session 2.3 · Gateway client in the app**
@@ -877,11 +935,12 @@ screen"), 10 and 12 (layer 2). On a branch named s2.3-gateway-app:
 1. OpenVision/OC/Security/SecretStore.swift: the only Keychain code, every
    item kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, with "Forget
    everything".
-2. OpenVision/OC/Gateway: DeviceIdentity (key in SecretStore); GatewayClient
-   as an actor on OVCore (challenge, connect, ticks, close 4000 on silence,
-   backoff, reconnect, chat.history adoption, idempotency keys); PairingFlow
-   with its UI states.
-3. Replace OpenClawService's internals with GatewayClient, keeping the
+2. OpenVision/OC/Gateway: DeviceKeyStore (the device key and device token
+   in SecretStore, behind OVCore's protocol); GatewayService, which runs
+   OVCore's GatewayClient for the app and reconnects when the network or
+   the app comes back; PairingFlow with its UI states, including section
+   6's waiting screen.
+3. Replace OpenClawService's internals with GatewayService, keeping the
    AIBackend interface the rest of the app uses. A stable session key
    setting, default agent:main:glasses. Stream reply text into the chat view
    as deltas arrive.
@@ -891,7 +950,7 @@ screen"), 10 and 12 (layer 2). On a branch named s2.3-gateway-app:
 5. Keep the connection open in the background only while a voice session
    is active (a flag phase 3 will set); otherwise keep upstream's suspend
    behaviour.
-6. The simulator tests for GatewayClient and SecretStore in section 12.
+6. The simulator tests in section 12 (layer 2).
 
 Push, watch CI until green, open a PR. After I merge, give me the pairing
 steps for the phone and the VPS commands, each printing only what I need.

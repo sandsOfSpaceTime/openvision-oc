@@ -169,13 +169,37 @@ public struct ChatInFlightRun: Codable, Sendable, Equatable {
 }
 
 /// A message's role and its text: text parts joined with a newline, other parts left out.
+///
+/// Messages from `chat.history` also carry the gateway's `__openclaw` metadata, which finds the
+/// reply of a run that ended while the socket was down.
 public struct ChatMessage: Sendable, Equatable {
     public let role: String?
     public let text: String
+    /// The run that wrote it: `__openclaw.runId`.
+    public let runId: String?
+    /// The gateway's id for it: `__openclaw.id`.
+    public let messageId: String?
+    /// True when `chat.history` cut it short or replaced it with a placeholder:
+    /// `__openclaw.truncated`.
+    public let isTruncated: Bool
+    /// True for a streamed segment the gateway kept as a fallback, which isn't part of the reply:
+    /// `openclawStreamFallback.source` is `segment`.
+    public let isStreamSegment: Bool
 
-    public init(role: String?, text: String) {
+    public init(
+        role: String?,
+        text: String,
+        runId: String? = nil,
+        messageId: String? = nil,
+        isTruncated: Bool = false,
+        isStreamSegment: Bool = false
+    ) {
         self.role = role
         self.text = text
+        self.runId = runId
+        self.messageId = messageId
+        self.isTruncated = isTruncated
+        self.isStreamSegment = isStreamSegment
     }
 }
 
@@ -254,6 +278,8 @@ struct LenientChatMessage: Decodable {
         case role
         case content
         case text
+        case metadata = "__openclaw"
+        case streamFallback = "openclawStreamFallback"
     }
 
     init(from decoder: any Decoder) throws {
@@ -266,14 +292,48 @@ struct LenientChatMessage: Decodable {
             return
         }
         let role = try? container.decodeIfPresent(String.self, forKey: .role)
+        let text: String
         if let content = try? container.decode(String.self, forKey: .content) {
-            message = ChatMessage(role: role, text: content)
+            text = content
         } else if let parts = try? container.decode([LenientTextPart].self, forKey: .content) {
-            message = ChatMessage(role: role, text: parts.compactMap(\.text).joined(separator: "\n"))
+            text = parts.compactMap(\.text).joined(separator: "\n")
         } else {
-            let text = try? container.decodeIfPresent(String.self, forKey: .text)
-            message = ChatMessage(role: role, text: text ?? "")
+            text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
         }
+        let metadata = try? container.decodeIfPresent(LenientMessageMetadata.self, forKey: .metadata)
+        let fallback = try? container.decodeIfPresent(LenientMessageMetadata.self, forKey: .streamFallback)
+        message = ChatMessage(
+            role: role,
+            text: text,
+            runId: metadata?.runId,
+            messageId: metadata?.id,
+            isTruncated: metadata?.truncated ?? false,
+            isStreamSegment: fallback?.source == "segment"
+        )
+    }
+}
+
+/// The fields read from a message's `__openclaw` and `openclawStreamFallback` objects. Each reads
+/// as nil when it's missing or of another type.
+private struct LenientMessageMetadata: Decodable {
+    let runId: String?
+    let id: String?
+    let truncated: Bool?
+    let source: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case runId
+        case id
+        case truncated
+        case source
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        runId = try? container?.decodeIfPresent(String.self, forKey: .runId)
+        id = try? container?.decodeIfPresent(String.self, forKey: .id)
+        truncated = try? container?.decodeIfPresent(Bool.self, forKey: .truncated)
+        source = try? container?.decodeIfPresent(String.self, forKey: .source)
     }
 }
 
