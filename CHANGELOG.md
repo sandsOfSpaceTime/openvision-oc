@@ -10,6 +10,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 2.2 · Gateway client and contract test (2026-12-03)
+
+#### Added
+- OVCore's `GatewayClient`, the app's connection to its OpenClaw gateway, with no app code yet: the challenge, connect and hello-ok with their deadlines; ticks; backoff and reconnect; pairing with the shared token and approval polling, then the device token only; chat.send, chat events through the chat-stream reducer, chat.history after every reconnect, and chat.abort; and section 6's table of connect errors. It talks through a small `GatewayTransport` protocol, keeps the device token through a `DeviceTokenStore` protocol the app implements in session 2.3, and takes its clock as a parameter, so its tests never sleep
+- `URLSessionGatewayTransport`, the transport the app will use from session 2.3
+- `Tools/gateway-probe`, a Swift command-line tool that drives `GatewayClient` against a real gateway over swift-nio, writes every frame to a JSONL file with tokens redacted, and never prints a token
+- The contract test: `contract.yml` runs `Tools/gateway-probe/contract/run.sh`, which also runs on a PC with Docker. It starts OpenClaw at `.openclaw-version` as a throwaway loopback gateway with token auth and a fake model, and shows that:
+  - a wrong shared token stops the client;
+  - a second connect before approval gets the same pairing request, and after approval by its id the client connects with only its device token;
+  - a reply streams and ends with the whole answer;
+  - a reply cut by a dropped socket is picked up again with nothing doubled, and one that ends while the client is offline is recovered from history;
+  - chat.abort stops a reply mid-stream;
+  - a revoked device stops and doesn't retry;
+  - pairing from a non-loopback address polls past the lockout's limit without being locked out
+- `.openclaw-version` (2026.11.3), and tests for `.github/scripts/needs_macos.sh`
+- Decisions 41 to 51 in `docs/fork/DECISIONS.md`, among them how the gateway treats a connection through Tailscale Serve (49), why polling for approval every 3 s is safe (50), and that a message such as "stop" is a stop command (51)
+
+#### Changed
+- The frames in `Packages/OVCore/Tests/Vectors/frames` are recorded from the contract test's gateway by `make-frames.mjs`, with ids, tokens and timestamps swapped for placeholders; the three connect errors a loopback gateway can't produce stay hand-written, in `connect-errors-unrecorded.json`
+- The chat-stream reducer lets live text win over chat.history's text in flight, and the client reconnects on a gap in the frame sequence (a change to decision 39)
+- Pull requests that change only the contract test (`Tools/gateway-probe`, `.openclaw-version`, `contract.yml`) or the macOS-job script and its test skip the macOS job
+- `THIRD_PARTY_NOTICES.md` lists the OpenClaw code this session ports, and swift-nio, which only the probe uses
+- `docs/fork/PLAN.md`: the contract test's row in "What blocks a merge or an upload" names `contract.yml`, path-filtered, with `testflight.yml` waiting for it
+
 ### Session 2.1 · Protocol core in OVCore (2026-12-02)
 
 #### Changed

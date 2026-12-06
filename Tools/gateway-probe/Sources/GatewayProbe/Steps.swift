@@ -1,0 +1,289 @@
+// OpenVision OC - Steps.swift
+// The probe's steps (docs/fork/PLAN.md section 12, layer 3, and docs/fork/DECISIONS.md 43). Each
+// checks what it proves and fails with a one-line reason.
+
+import Foundation
+import OVCore
+
+/// The turns the probe sends: fixed placeholder text, so recorded frames hold nothing else. No
+/// colon: the gateway strips a "Label: " prefix and treats a message that is then only a stop word,
+/// such as "abort", as a stop command (docs/fork/DECISIONS.md 43).
+private enum Prompt {
+    static let chat = "Contract test chat turn."
+    static let drop = "Contract test drop turn."
+    static let finishedOffline = "Contract test finished-offline turn."
+    static let abort = "Contract test abort turn."
+}
+
+extension ProbeSession {
+    /// The fake model streams its answer in about 6 s; offline this long, the run has ended.
+    private static let offlineTime = Duration.seconds(10)
+    /// How long the client must stay quiet after a refusal that stops it.
+    private static let quietTime = Duration.seconds(10)
+
+    func run() async throws {
+        switch step {
+        case .wrongToken:
+            try await wrongToken()
+        case .pair:
+            try await pair(remote: false)
+        case .pairRemote:
+            try await pair(remote: true)
+        case .chat:
+            try await chat()
+        case .drop:
+            try await drop()
+        case .finishedOffline:
+            try await finishedOffline()
+        case .abort:
+            try await abort()
+        case .revoke:
+            try await revoke()
+        }
+    }
+
+    // MARK: Pairing
+
+    /// A wrong shared token stops the client with gatewayTokenWrong, and nothing retries.
+    private func wrongToken() async throws {
+        guard let token = environment.token else { throw ProbeFailure("no token") }
+        await client.pair(gatewayToken: token)
+        let reason = try await waitFor("the client to stop", within: .seconds(20)) { () -> ConnectStopReason? in
+            for state in events.states {
+                if case let .stopped(reason) = state {
+                    return reason
+                }
+            }
+            return nil
+        }
+        guard reason == .gatewayTokenWrong else {
+            throw ProbeFailure("stopped as \(reason.rawValue), not gatewayTokenWrong")
+        }
+        let codes = transport.refusals.map(\.code)
+        guard codes == ["AUTH_TOKEN_MISMATCH"] else {
+            throw ProbeFailure("refused with \(codes), not only AUTH_TOKEN_MISMATCH")
+        }
+        Output.line("refused with AUTH_TOKEN_MISMATCH; stopped as gatewayTokenWrong")
+        try await Task.sleep(for: Self.quietTime)
+        guard transport.attempts == 1, await client.state == .stopped(.gatewayTokenWrong) else {
+            throw ProbeFailure("the client tried \(transport.attempts) sockets; expected 1 and no retry")
+        }
+        Output.line("no retry in \(Int(Self.quietTime / .seconds(1))) s")
+    }
+
+    /// Pairs with the shared token: polls while the request waits, keeps its id, connects once
+    /// run.sh approves it, then connects afresh with only the device token. Remote, it polls past the
+    /// auth lockout's 10 failures a minute, to show a pairing refusal isn't counted as one.
+    private func pair(remote: Bool) async throws {
+        guard let token = environment.token else { throw ProbeFailure("no token") }
+        if remote, environment.isLoopback {
+            throw ProbeFailure("pair-remote needs a non-loopback GATEWAY_PROBE_URL")
+        }
+        await client.setApprovalPolling(true)
+        await client.pair(gatewayToken: token)
+        let requestId = try await pairingRequest(polls: remote ? 12 : 2, within: .seconds(remote ? 75 : 30))
+        try handOff("device-id", identity.deviceId)
+        try handOff("request-id", requestId)
+
+        let connection = try await connected(within: .seconds(90))
+        guard connection.authMethod == "token" else {
+            throw ProbeFailure("hello-ok's auth method is \(connection.authMethod ?? "missing"), not token")
+        }
+        guard transport.connects.last?.frame["params"]?["auth"]?.objectKeys == ["token"] else {
+            throw ProbeFailure("the approved connect didn't send only auth.token")
+        }
+        await client.storeWritesFinished()
+        guard store.hasDeviceToken else {
+            throw ProbeFailure("hello-ok's device token wasn't saved")
+        }
+        Output.line("approved: hello-ok by token, device token saved")
+        try await connectWithDeviceToken()
+    }
+
+    /// Waits for `polls` connects refused with PAIRING_REQUIRED, all for one request the client is
+    /// waiting on, and returns its id.
+    private func pairingRequest(polls: Int, within timeout: Duration) async throws -> String {
+        let started = ContinuousClock.now
+        let refusals = try await waitFor("\(polls) pairing refusals", within: timeout) {
+            let refusals = transport.refusals
+            let other = refusals.contains { $0.code != "PAIRING_REQUIRED" }
+            return refusals.count >= polls || other ? refusals : nil
+        }
+        let codes = Set(refusals.map(\.code))
+        guard codes == ["PAIRING_REQUIRED"] else {
+            throw ProbeFailure("refused with \(codes.sorted()), not only PAIRING_REQUIRED")
+        }
+        guard let requestId = refusals.first?.requestId,
+              refusals.allSatisfy({ $0.requestId == requestId })
+        else {
+            throw ProbeFailure("the connects got different pairing request ids")
+        }
+        guard case let .waitingForApproval(waitingFor, replaced) = await client.state,
+              waitingFor == requestId, !replaced
+        else {
+            throw ProbeFailure("the client isn't waiting for the request")
+        }
+        let seconds = Int(started.duration(to: .now) / .seconds(1))
+        Output.line("\(refusals.count) connects in \(seconds) s refused with PAIRING_REQUIRED and one request id")
+        return requestId
+    }
+
+    /// A fresh client with the stored device token connects with only auth.deviceToken.
+    private func connectWithDeviceToken() async throws {
+        await renewClient()
+        try await client.start()
+        let fresh = try await connected()
+        guard fresh.authMethod == "device-token" else {
+            throw ProbeFailure("the fresh hello-ok's auth method is \(fresh.authMethod ?? "missing"), not device-token")
+        }
+        guard transport.connects.last?.frame["params"]?["auth"]?.objectKeys == ["deviceToken"] else {
+            throw ProbeFailure("the fresh connect didn't send only auth.deviceToken")
+        }
+        Output.line("fresh connect: only auth.deviceToken, hello-ok by device-token")
+        await client.stop()
+    }
+
+    // MARK: Chat
+
+    /// How many of the run's texts hold streamed words. The first text can be the empty in-flight
+    /// run adopted from the chat.history that follows every hello-ok.
+    private func streamed(_ runId: String) -> Int {
+        events.texts(runId: runId).filter { !$0.isEmpty }.count
+    }
+
+    /// One turn streams growing texts, then a final with the whole answer.
+    private func chat() async throws {
+        let answer = try answer()
+        try await startConnected()
+        let runId = try await sendTurn(Prompt.chat)
+        let ending = try await ending(of: runId, within: .seconds(45))
+        let texts = events.texts(runId: runId)
+        let retractions = try checkTexts(texts, answer: answer)
+        try checkFinal(ending, answer: answer)
+        guard texts.count >= 3 else {
+            throw ProbeFailure("only \(texts.count) text updates; expected a stream")
+        }
+        Output.line("streamed \(texts.count) texts, \(retractions) retracted; final \(ending.1.count) characters")
+        await client.stop()
+    }
+
+    /// The socket drops mid-reply with no close frame; the client reconnects, adopts the run in
+    /// flight and ends with the whole answer, nothing doubled.
+    private func drop() async throws {
+        let answer = try answer()
+        try await startConnected()
+        let runId = try await sendTurn(Prompt.drop)
+        try await waitFor("two streamed texts", within: .seconds(30)) {
+            streamed(runId) >= 2 ? true : nil
+        }
+        let socketsBefore = transport.attempts
+        let textsBefore = events.texts(runId: runId).count
+        transport.cut()
+        Output.line("cut the socket after \(textsBefore) texts")
+        try await connected(count: 2, within: .seconds(30))
+        let ending = try await ending(of: runId, within: .seconds(45))
+        let texts = events.texts(runId: runId)
+        try checkTexts(texts, answer: answer)
+        try checkFinal(ending, answer: answer)
+        let adopted = transport.historyReplies(socketsAfter: socketsBefore).contains {
+            $0["inFlightRun"]?["runId"]?.string == runId
+        }
+        guard adopted else {
+            throw ProbeFailure("chat.history after the reconnect didn't have the run in flight")
+        }
+        Output.line("reconnected and adopted the run in flight; \(texts.count) texts, final \(ending.1.count) chars")
+        await client.stop()
+    }
+
+    /// The socket drops and stays down until the run has ended; after the reconnect the reply
+    /// comes from chat.history, matched by run id.
+    private func finishedOffline() async throws {
+        let answer = try answer()
+        try await startConnected()
+        let runId = try await sendTurn(Prompt.finishedOffline)
+        try await waitFor("a streamed text", within: .seconds(30)) {
+            streamed(runId) >= 1 ? true : nil
+        }
+        let socketsBefore = transport.attempts
+        transport.setOffline(true)
+        transport.cut()
+        Output.line("cut the socket and went offline for \(Int(Self.offlineTime / .seconds(1))) s")
+        try await Task.sleep(for: Self.offlineTime)
+        transport.setOffline(false)
+        await client.reconnectNow()
+        try await connected(count: 2, within: .seconds(30))
+        let ending = try await ending(of: runId, within: .seconds(30))
+        try checkTexts(events.texts(runId: runId), answer: answer)
+        try checkFinal(ending, answer: answer)
+        let replies = transport.historyReplies(socketsAfter: socketsBefore)
+        guard !replies.isEmpty, !replies.contains(where: { $0["inFlightRun"]?["runId"]?.string == runId }) else {
+            throw ProbeFailure("the run was still in flight after the reconnect, so nothing was recovered")
+        }
+        Output.line("the run ended offline; its reply came from chat.history: \(ending.1.count) characters")
+        await client.stop()
+    }
+
+    /// chat.abort stops the run: the result names it, and the reply ends as aborted.
+    private func abort() async throws {
+        let answer = try answer()
+        try await startConnected()
+        let runId = try await sendTurn(Prompt.abort)
+        try await waitFor("a streamed text", within: .seconds(30)) {
+            streamed(runId) >= 1 ? true : nil
+        }
+        let result: ChatAbortResult
+        do {
+            result = try await client.abort(runId: runId)
+        } catch {
+            throw ProbeFailure("chat.abort failed: \(error.probeDescription)")
+        }
+        guard result.isOk, result.aborted, result.runIds.contains(runId) else {
+            throw ProbeFailure(
+                "chat.abort answered ok \(result.isOk), aborted \(result.aborted), \(result.runIds.count) runs"
+            )
+        }
+        let ending = try await ending(of: runId, within: .seconds(30))
+        guard ending.0 == .aborted else {
+            throw ProbeFailure("the reply ended as \(ending.0), not aborted")
+        }
+        try checkTexts(events.texts(runId: runId) + [ending.1], answer: answer)
+        guard !ending.1.isEmpty, ending.1.count < answer.count else {
+            throw ProbeFailure("the aborted reply has \(ending.1.count) characters; expected part of the answer")
+        }
+        Output.line("aborted: the reply ended as aborted with \(ending.1.count) of \(answer.count) characters")
+        await client.stop()
+    }
+
+    // MARK: Revoke
+
+    /// Connected when run.sh revokes the device: the gateway closes 4001, one reconnect is refused
+    /// with AUTH_DEVICE_TOKEN_MISMATCH, the client asks to pair again, deletes its token, and stays
+    /// quiet.
+    private func revoke() async throws {
+        try await startConnected()
+        try handOff("device-id", identity.deviceId)
+        try handOff("ready", "connected")
+        Output.line("connected; waiting for the revoke")
+        let close = try await waitFor("close 4001 from the gateway", within: .seconds(60)) {
+            events.closes.first { $0.code == 4_001 }
+        }
+        Output.line("closed \(close.code) \(close.reason)")
+        try await waitFor("the pairAgain state", within: .seconds(30)) {
+            await client.state == .pairAgain ? true : nil
+        }
+        await client.storeWritesFinished()
+        guard !store.hasDeviceToken else {
+            throw ProbeFailure("the device token wasn't deleted")
+        }
+        let codes = transport.refusals.map(\.code)
+        guard codes == ["AUTH_DEVICE_TOKEN_MISMATCH"] else {
+            throw ProbeFailure("refused with \(codes), not only AUTH_DEVICE_TOKEN_MISMATCH")
+        }
+        let attempts = transport.attempts
+        try await Task.sleep(for: Self.quietTime)
+        guard transport.attempts == attempts, await client.state == .pairAgain else {
+            throw ProbeFailure("the client tried again after pairAgain")
+        }
+        Output.line("one reconnect refused with AUTH_DEVICE_TOKEN_MISMATCH; pairAgain, token deleted, no retry")
+    }
+}

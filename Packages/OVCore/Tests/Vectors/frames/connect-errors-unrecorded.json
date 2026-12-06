@@ -1,0 +1,41 @@
+[
+  {
+    "error": {
+      "code": "INVALID_REQUEST",
+      "details": {
+        "canRetryWithDeviceToken": false,
+        "code": "AUTH_RATE_LIMITED",
+        "recommendedNextStep": "wait_then_retry"
+      },
+      "message": "unauthorized: too many failed authentication attempts (retry later)",
+      "retryAfterMs": 60000,
+      "retryable": true
+    },
+    "id": "connect-1",
+    "ok": false,
+    "type": "res"
+  },
+  {
+    "error": {
+      "code": "FORBIDDEN",
+      "details": {
+        "code": "OPERATOR_ACCESS_DENIED"
+      },
+      "message": "Gateway access is not active for this account; ask a Gateway administrator to grant or restore access."
+    },
+    "id": "connect-1",
+    "ok": false,
+    "type": "res"
+  },
+  {
+    "error": {
+      "code": "UNAVAILABLE",
+      "message": "gateway starting",
+      "retryAfterMs": 2000,
+      "retryable": true
+    },
+    "id": "connect-1",
+    "ok": false,
+    "type": "res"
+  }
+]

@@ -20,6 +20,22 @@ enum Fixtures {
     static func decode<Value: Decodable>(_ type: Value.Type, from path: String) throws -> Value {
         try GatewayJSON.decoder().decode(type, from: data(path))
     }
+
+    /// The contract test's fake model's answer (Tools/gateway-probe/contract/fake-model.mjs): the
+    /// text of every recorded reply in Tests/Vectors/frames.
+    static let cannedAnswer = "This is the contract test's canned answer. It arrives one word at a time, "
+        + "slowly enough that the probe can cut the socket halfway and check that nothing is doubled."
+
+    /// chat-reconnect.json: the frames of the drop step's two sockets, before and after the cut, in
+    /// the order they arrived, each frame as its own JSON.
+    static func reconnectSockets() throws -> [[Data]] {
+        let file = try JSONSerialization.jsonObject(with: data("frames/chat-reconnect.json"))
+        let sockets = try #require(file as? [String: Any])
+        return try ["before", "after"].map { key in
+            let frames = try #require(sockets[key] as? [Any])
+            return try frames.map { try JSONSerialization.data(withJSONObject: $0) }
+        }
+    }
 }
 
 /// device-auth-v3.json, which make-vectors.mjs made with Node's own crypto.

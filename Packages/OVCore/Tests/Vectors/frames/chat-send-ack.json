@@ -1,6 +1,9 @@
 {
-  "type": "res",
-  "id": "send-1",
+  "id": "chat.send-1",
   "ok": true,
-  "payload": { "runId": "test-run-2", "status": "started" }
+  "payload": {
+    "runId": "test-run-1",
+    "status": "started"
+  },
+  "type": "res"
 }

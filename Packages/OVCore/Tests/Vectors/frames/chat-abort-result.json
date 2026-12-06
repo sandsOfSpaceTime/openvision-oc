@@ -1,6 +1,12 @@
 {
-  "type": "res",
-  "id": "abort-1",
+  "id": "chat.abort-1",
   "ok": true,
-  "payload": { "ok": true, "aborted": true, "runIds": ["test-run-2"] }
+  "payload": {
+    "aborted": true,
+    "ok": true,
+    "runIds": [
+      "test-run-1"
+    ]
+  },
+  "type": "res"
 }

@@ -13,10 +13,15 @@
 ///   append changes nothing.
 /// - An append to a run with no text yet has nothing to attach to: the reducer asks for a
 ///   baseline, which comes from `chat.history`'s `inFlightRun` through `adopt`.
+/// - Live text wins: `adopt` only fills a missing baseline. Once a live frame has set a run's
+///   text, a later `adopt` is ignored, because `inFlightRun.text` can run ahead of the deltas a
+///   socket has been sent, and adopting it would double the text they then add
+///   (docs/fork/DECISIONS.md 46).
 /// - `final`, `aborted` and `error` end a run, and its later events are ignored.
 /// - A new run id takes over, and the run it replaces is ignored from then on.
-/// - Events for other sessions, `status` events and unknown states are ignored. `seq` isn't
-///   used: one socket delivers a run's events in order.
+/// - Events for other sessions, `status` events and unknown states are ignored. The run's own
+///   `seq` isn't used: one socket delivers a run's events in order, and `GatewayClient` checks the
+///   frame `seq` for gaps.
 public struct ChatStreamReducer: Sendable {
     public enum Input: Sendable, Equatable {
         case event(ChatEvent)
@@ -24,6 +29,9 @@ public struct ChatStreamReducer: Sendable {
         case adopt(ChatInFlightRun)
         /// A new socket. Frames may have been missed, so the next append asks for a baseline.
         case reset
+        /// The run ended where this reducer couldn't see it, and its reply came from
+        /// `chat.history`: its later events are ignored.
+        case finished(runId: String)
     }
 
     public enum Outcome: Sendable, Equatable {
@@ -59,6 +67,16 @@ public struct ChatStreamReducer: Sendable {
         self.endedRunLimit = max(endedRunLimit, 1)
     }
 
+    /// The run being followed, if any.
+    public var currentRunId: String? {
+        current?.id
+    }
+
+    /// True when `runId` ended or was superseded, so its later events are ignored.
+    public func hasEnded(_ runId: String) -> Bool {
+        endedRuns.contains(runId)
+    }
+
     /// Applies `input` and returns what changed, if anything.
     public mutating func reduce(_ input: Input) -> Output? {
         switch input {
@@ -67,7 +85,17 @@ public struct ChatStreamReducer: Sendable {
             return nil
         case let .adopt(run):
             guard !endedRuns.contains(run.runId) else { return nil }
+            // Live text wins: fill only a missing baseline, for no run yet or for this run.
+            if let current, current.id != run.runId || current.text != nil {
+                return nil
+            }
             return setText(run.text, runId: run.runId)
+        case let .finished(runId):
+            if current?.id == runId {
+                current = nil
+            }
+            remember(runId)
+            return nil
         case let .event(event):
             guard event.sessionKey == sessionKey, !endedRuns.contains(event.runId) else { return nil }
             return apply(event)

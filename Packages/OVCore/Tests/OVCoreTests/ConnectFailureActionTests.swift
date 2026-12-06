@@ -100,18 +100,22 @@ struct ConnectFailureActionTests {
         }
     }
 
-    @Test("The frames' failures: approval, wrong gateway token, revoked device token, rate limit, access denied, retry")
+    @Test("The recorded failures: approval, wrong gateway token, revoked device token")
     func framesFailures() throws {
         let frames = try Fixtures.decode([ResponseFrame<HelloOk>].self, from: "frames/connect-errors.json")
         let actions = frames.compactMap(\.error).map { ConnectFailureAction(error: $0) }
         #expect(actions == [
             .waitForApproval(requestId: "test-request-1", gatewayAdvisesRetry: false),
             .stop(.gatewayTokenWrong),
-            .pairAgain,
-            .stop(.rateLimited),
-            .stop(.accessDenied),
-            .retry(retryAfterMs: 2_000)
+            .pairAgain
         ])
+    }
+
+    @Test("The hand-written failures: rate limit, access denied, retry")
+    func unrecordedFailures() throws {
+        let frames = try Fixtures.decode([ResponseFrame<HelloOk>].self, from: "frames/connect-errors-unrecorded.json")
+        let actions = frames.compactMap(\.error).map { ConnectFailureAction(error: $0) }
+        #expect(actions == [.stop(.rateLimited), .stop(.accessDenied), .retry(retryAfterMs: 2_000)])
     }
 
     @Test("PAIRING_REQUIRED waits; the gateway advises retrying only with wait_then_retry or pauseReconnect false")

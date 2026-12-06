@@ -1,10 +1,489 @@
 [
-  { "type": "event", "event": "chat", "seq": 11, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 0, "state": "status", "phase": "starting_model" } },
-  { "type": "event", "event": "chat", "seq": 12, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 1, "state": "delta", "deltaText": "It is", "message": { "role": "assistant", "content": [{ "type": "text", "text": "It is" }] } } },
-  { "type": "event", "event": "chat", "seq": 13, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 2, "state": "delta", "deltaText": " 9.30 in" } },
-  { "type": "event", "event": "chat", "seq": 14, "payload": { "runId": "test-run-9", "sessionKey": "agent:main:desk", "seq": 0, "state": "delta", "deltaText": "Another session", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Another session" }] } } },
-  { "type": "event", "event": "chat", "seq": 15, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 3, "state": "delta", "deltaText": "" } },
-  { "type": "event", "event": "chat", "seq": 16, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 4, "state": "delta", "deltaText": "It is 9.30 in Chennai.", "replace": true } },
-  { "type": "event", "event": "chat", "seq": 17, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 5, "state": "final", "message": { "role": "assistant", "content": [{ "type": "text", "text": "It is 9.30 in Chennai." }] }, "stopReason": "stop" } },
-  { "type": "event", "event": "chat", "seq": 18, "payload": { "runId": "test-run-1", "sessionKey": "agent:main:glasses", "seq": 6, "state": "delta", "deltaText": " Late." } }
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "phase": "preparing_workspace",
+      "runId": "test-run-1",
+      "seq": 1,
+      "sessionKey": "agent:main:glasses",
+      "state": "status"
+    },
+    "seq": 1,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "phase": "preparing_context",
+      "runId": "test-run-1",
+      "seq": 2,
+      "sessionKey": "agent:main:glasses",
+      "state": "status"
+    },
+    "seq": 2,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "phase": "starting_model",
+      "runId": "test-run-1",
+      "seq": 4,
+      "sessionKey": "agent:main:glasses",
+      "state": "status"
+    },
+    "seq": 3,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": "This",
+      "message": {
+        "content": [
+          {
+            "text": "This",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "timestamp": 1737264000000
+      },
+      "runId": "test-run-1",
+      "seq": 6,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 4,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " is",
+      "runId": "test-run-1",
+      "seq": 7,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 5,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " the",
+      "runId": "test-run-1",
+      "seq": 8,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 6,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " contract",
+      "runId": "test-run-1",
+      "seq": 9,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 7,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " test's",
+      "runId": "test-run-1",
+      "seq": 10,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 8,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " canned",
+      "runId": "test-run-1",
+      "seq": 11,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 9,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " answer.",
+      "runId": "test-run-1",
+      "seq": 12,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 10,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " It",
+      "runId": "test-run-1",
+      "seq": 13,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 11,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " arrives",
+      "runId": "test-run-1",
+      "seq": 14,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 12,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " one",
+      "runId": "test-run-1",
+      "seq": 15,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 13,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " word",
+      "runId": "test-run-1",
+      "seq": 16,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 14,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " at",
+      "runId": "test-run-1",
+      "seq": 17,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 15,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " a",
+      "runId": "test-run-1",
+      "seq": 18,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 16,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " time,",
+      "runId": "test-run-1",
+      "seq": 19,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 17,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " slowly",
+      "runId": "test-run-1",
+      "seq": 20,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 18,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " enough",
+      "runId": "test-run-1",
+      "seq": 21,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 19,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " that",
+      "runId": "test-run-1",
+      "seq": 22,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 20,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " the",
+      "runId": "test-run-1",
+      "seq": 23,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 21,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " probe",
+      "runId": "test-run-1",
+      "seq": 24,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 22,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " can",
+      "runId": "test-run-1",
+      "seq": 25,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 23,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " cut",
+      "runId": "test-run-1",
+      "seq": 26,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 24,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " the",
+      "runId": "test-run-1",
+      "seq": 27,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 25,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " socket",
+      "runId": "test-run-1",
+      "seq": 28,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 26,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " halfway",
+      "runId": "test-run-1",
+      "seq": 29,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 27,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " and",
+      "runId": "test-run-1",
+      "seq": 30,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 28,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " check",
+      "runId": "test-run-1",
+      "seq": 31,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 29,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " that",
+      "runId": "test-run-1",
+      "seq": 32,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 30,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " nothing",
+      "runId": "test-run-1",
+      "seq": 33,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 31,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " is",
+      "runId": "test-run-1",
+      "seq": 34,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 32,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": " doubled.",
+      "runId": "test-run-1",
+      "seq": 35,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 33,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "deltaText": "",
+      "message": {
+        "content": [
+          {
+            "text": "",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "timestamp": 1737264006033
+      },
+      "replace": true,
+      "runId": "test-run-1",
+      "seq": 36,
+      "sessionKey": "agent:main:glasses",
+      "state": "delta"
+    },
+    "seq": 34,
+    "type": "event"
+  },
+  {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "message": {
+        "content": [
+          {
+            "text": "This is the contract test's canned answer. It arrives one word at a time, slowly enough that the probe can cut the socket halfway and check that nothing is doubled.",
+            "type": "text"
+          }
+        ],
+        "openclawDisplayContent": [],
+        "role": "assistant",
+        "timestamp": 1737264006269
+      },
+      "runId": "test-run-1",
+      "seq": 39,
+      "sessionKey": "agent:main:glasses",
+      "state": "final",
+      "stopReason": "stop"
+    },
+    "seq": 35,
+    "type": "event"
+  }
 ]
