@@ -17,9 +17,9 @@
 // THIRD_PARTY_NOTICES.md). The upgrade to a WebSocket is the example's. Changes: it serves OVCore's
 // GatewayTransport for the contract test (docs/fork/DECISIONS.md 41): any ws:// host, port and
 // path; 16 MiB frames with fragments aggregated; client frames masked; pings answered with pongs;
-// the close handshake answered, and its code and reason passed on; and a drop that closes the
-// TCP connection with no close frame. Plain ws:// only: the gateway it tests is in the same
-// container.
+// the close handshake answered, and its code and reason passed on; a drop that closes the TCP
+// connection with no close frame; and bytes that arrive with the 101 response kept, not dropped
+// (docs/fork/DECISIONS.md 52). Plain ws:// only: the gateway it tests is in the same container.
 
 import Foundation
 import NIOCore
@@ -55,8 +55,14 @@ struct NIOGatewayTransport: GatewayTransport {
         .connectTimeout(.seconds(10))
         .connect(host: host, port: port) { channel in
             channel.eventLoop.makeCompletedFuture {
-                try channel.pipeline.syncOperations.configureUpgradableHTTPClientPipeline(
-                    configuration: .init(upgradeConfiguration: Self.upgradeConfiguration(requestHead))
+                var configuration = NIOUpgradableHTTPClientPipelineConfiguration(
+                    upgradeConfiguration: Self.upgradeConfiguration(requestHead)
+                )
+                // The gateway sends connect.challenge right behind the 101. When both arrive in one
+                // read, the default (.dropBytes) would throw the challenge away (DECISIONS.md 52).
+                configuration.leftOverBytesStrategy = .forwardBytes
+                return try channel.pipeline.syncOperations.configureUpgradableHTTPClientPipeline(
+                    configuration: configuration
                 )
             }
         }

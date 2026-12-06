@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# OpenVision OC: the gateway contract test (docs/fork/PLAN.md section 12, layer 3; decisions 41-51).
+# OpenVision OC: the gateway contract test (docs/fork/PLAN.md section 12, layer 3; decisions 41-52).
 # The one script CI calls, and the same on the PC: outside a container it builds contract/Dockerfile
-# and runs itself inside it. Inside, it installs OpenClaw at .openclaw-version, builds gateway-probe,
-# starts a throwaway gateway on loopback with token auth and a fake model, and runs the probe's
-# steps, doing the gateway's side (approve, revoke) with the OpenClaw CLI. Every step has a timeout.
+# and runs itself inside it. Inside, it installs OpenClaw at .openclaw-version, builds and tests
+# gateway-probe, starts a throwaway gateway on loopback with token auth and a fake model, and runs
+# the probe's steps, doing the gateway's side (approve, revoke) with the OpenClaw CLI. Every step
+# has a timeout.
 #
 #   Tools/gateway-probe/contract/run.sh        from Git Bash on Windows, or on Linux
 #
@@ -192,6 +193,13 @@ timeout 1500 swift build --package-path /repo/Tools/gateway-probe --scratch-path
   --force-resolved-versions > "$work/build.log" 2>&1 || { tail -n 60 "$work/build.log" >&2; fail "swift build failed"; }
 probe_bin="$(swift build --package-path /repo/Tools/gateway-probe --scratch-path /cache/probe-build --show-bin-path)/gateway-probe"
 [ -x "$probe_bin" ] || fail "no gateway-probe binary"
+
+echo "== Testing gateway-probe"
+# The transport's own tests, such as a frame in the same read as the 101 response (decision 52).
+timeout 900 swift test --package-path /repo/Tools/gateway-probe --scratch-path /cache/probe-build \
+  --force-resolved-versions > "$work/test.log" 2>&1 ||
+  { tail -n 60 "$work/test.log" >&2; fail "gateway-probe tests failed"; }
+grep -o 'Test run with .*' "$work/test.log" | tail -n 1 || true
 
 echo "== Starting the fake model and a throwaway gateway"
 OPENCLAW_GATEWAY_TOKEN="$(random_hex)"
