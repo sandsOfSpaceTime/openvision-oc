@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Fix · Contract test: a challenge lost with the WebSocket upgrade (2026-12-06)
+
+#### Fixed
+- The contract test failed once on `main`, in run 47689523348: the pair step's fresh connect timed out. The probe's swift-nio transport had dropped the gateway's `connect.challenge`, which arrived in the same read as the 101 upgrade response. The transport now keeps those bytes (decision 52). The app's transport and `GatewayClient` are unchanged.
+
+#### Added
+- Tests for the probe's transport in `Tools/gateway-probe/Tests`, which `contract/run.sh` runs: a frame sent in the same write as the 101 response, and one sent after it. `contract.yml` lints them.
+
 ### Session 2.2 · Gateway client and contract test (2026-12-03)
 
 #### Added

@@ -59,11 +59,12 @@ jobs:
           persist-credentials: false
 
       - name: SwiftLint
-        # The root rules on the probe's sources: .swiftlint.yml with its included paths swapped.
-        # Only errors fail it.
+        # The root rules on the probe's sources and tests: .swiftlint.yml with its included paths
+        # swapped. Only errors fail it.
         run: |
           set -euo pipefail
-          { sed '/^included:/,/^$/d' .swiftlint.yml; printf 'included:\n  - Tools/gateway-probe/Sources\n'; } \
+          { sed '/^included:/,/^$/d' .swiftlint.yml
+            printf 'included:\n  - Tools/gateway-probe/Sources\n  - Tools/gateway-probe/Tests\n'; } \
             > .swiftlint-probe.yml
           docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
             ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 \
