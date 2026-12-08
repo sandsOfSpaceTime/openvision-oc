@@ -29,6 +29,7 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | D18 | Network and telemetry | Turn on [App Privacy Report](https://support.apple.com/102188) (Settings → Privacy & Security), use the app for a day | The app's network activity shows only your tailnet host and any model download you started; no Meta domains |
 | D19 | Battery | One hour of Pocket mode from full charge | Phone and glasses percentage used, recorded in section 14 |
 | D20 | Forget everything | Tap it and reopen the app | First-run screen and pairing needed; then remove the old device on the VPS |
+| D21 | Stop word (from session 3.2) | Ask for a long answer and say "Hey Jarvis, stop" while it plays; ask something slow and say "Hey Jarvis, please stop" before the answer starts; say "stop" alone while armed | Both times playback stops or never starts, and the run shows as aborted in the chat; no "stop" message appears in the chat, and "Agent was aborted" is never spoken; "stop" alone while armed does nothing |
 
 ## Run log
 

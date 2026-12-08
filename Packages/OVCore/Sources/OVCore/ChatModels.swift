@@ -89,6 +89,37 @@ public struct ChatSendAck: Decodable, Sendable, Equatable {
     public let status: String
 }
 
+/// `chat.send`'s answer. A message that is only a stop word ("stop", "please stop") isn't a turn:
+/// the gateway aborts the session's runs and answers as `chat.abort` does, with no run of its own
+/// (docs/fork/DECISIONS.md 53).
+public enum ChatSendReply: Decodable, Sendable, Equatable {
+    /// The turn was taken, or was already taken under its idempotency key.
+    case accepted(ChatSendAck)
+    /// The message was a stop command.
+    case stopped(ChatAbortResult)
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.runId) {
+            self = try .accepted(ChatSendAck(from: decoder))
+        } else {
+            self = try .stopped(ChatAbortResult(from: decoder))
+        }
+    }
+
+    public var ack: ChatSendAck? {
+        if case let .accepted(ack) = self { ack } else { nil }
+    }
+
+    public var stopResult: ChatAbortResult? {
+        if case let .stopped(result) = self { result } else { nil }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case runId
+    }
+}
+
 /// `chat.abort` params: the session's active run, or the run named.
 public struct ChatAbortParams: Encodable, Sendable, Equatable {
     public var sessionKey: String

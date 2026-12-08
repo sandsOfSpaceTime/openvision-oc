@@ -7,12 +7,19 @@ import OVCore
 
 /// The turns the probe sends: fixed placeholder text, so recorded frames hold nothing else. No
 /// colon: the gateway strips a "Label: " prefix and treats a message that is then only a stop word,
-/// such as "abort", as a stop command (docs/fork/DECISIONS.md 43).
+/// such as "abort", as a stop command (docs/fork/DECISIONS.md 43 and 53). Only the stop-word step's
+/// stops are meant as one.
 private enum Prompt {
     static let chat = "Contract test chat turn."
     static let drop = "Contract test drop turn."
     static let finishedOffline = "Contract test finished-offline turn."
     static let abort = "Contract test abort turn."
+    static let stopWordFirst = "Contract test stop-word turn."
+    static let stopWordSecond = "Contract test stop-word second turn."
+    /// Only a stop word: chat.send takes it as a stop command.
+    static let bareStop = "stop"
+    /// A stop word behind a label: chat.send admits it as a turn, and reply dispatch strips the label.
+    static let labelledStop = "Contract test: stop."
 }
 
 extension ProbeSession {
@@ -37,6 +44,8 @@ extension ProbeSession {
             try await finishedOffline()
         case .abort:
             try await abort()
+        case .stopWord:
+            try await stopWord()
         case .revoke:
             try await revoke()
         }
@@ -285,5 +294,128 @@ extension ProbeSession {
             throw ProbeFailure("the client tried again after pairAgain")
         }
         Output.line("one reconnect refused with AUTH_DEVICE_TOKEN_MISMATCH; pairAgain, token deleted, no retry")
+    }
+}
+
+// MARK: - Stop words
+
+extension ProbeSession {
+    /// How long a bare stop word must bring no turn and no notice.
+    private static let noTurnTime = Duration.seconds(3)
+
+    /// A message that is only a stop word, sent during a reply, stops it (docs/fork/DECISIONS.md 53).
+    /// Bare, chat.send answers with the abort result: the reply ends aborted and no turn or notice
+    /// follows. Behind a "Label: " prefix, chat.send admits it as a turn that reply dispatch takes as
+    /// a stop: the reply ends aborted, and the turn ends final with exactly OVCore's abort notice,
+    /// which the speech splitter never speaks. If OpenClaw changes either, this step fails.
+    private func stopWord() async throws {
+        let answer = try answer()
+        for prompt in [Prompt.bareStop, Prompt.labelledStop] where !StopCommand.isStopCommand(prompt) {
+            throw ProbeFailure("OVCore doesn't take a \(prompt.count)-character stop prompt as a stop command")
+        }
+        try await startConnected()
+        try await bareStopWord(answer: answer)
+        try await labelledStopWord(answer: answer)
+        await client.stop()
+    }
+
+    private func bareStopWord(answer: String) async throws {
+        let runId = try await sendTurn(Prompt.stopWordFirst)
+        try await waitFor("a streamed text", within: .seconds(30)) {
+            streamed(runId) >= 1 ? true : nil
+        }
+        guard let result = try await sendMessage(Prompt.bareStop).stopResult else {
+            throw ProbeFailure("chat.send took the bare stop word as a turn")
+        }
+        guard result.isOk, result.aborted, result.runIds.contains(runId) else {
+            throw ProbeFailure(
+                "the stop word answered ok \(result.isOk), aborted \(result.aborted), \(result.runIds.count) runs"
+            )
+        }
+        let ending = try await ending(of: runId, within: .seconds(30))
+        guard ending.0 == .aborted else {
+            throw ProbeFailure("the reply ended as \(ending.0), not aborted")
+        }
+        try checkTexts(events.texts(runId: runId) + [ending.1], answer: answer)
+        try await Task.sleep(for: Self.noTurnTime)
+        let chat = transport.chatEvents
+        let others = Set(chat.map(\.runId)).subtracting([runId])
+        guard others.isEmpty else {
+            throw ProbeFailure("\(others.count) other runs started after the bare stop word")
+        }
+        guard !chat.contains(where: \.holdsAbortNotice) else {
+            throw ProbeFailure("the bare stop word brought the abort notice")
+        }
+        Output.line(
+            "bare stop word: answered aborted with the run, which ended aborted with \(ending.1.count) of "
+                + "\(answer.count) characters; no turn and no notice in \(Int(Self.noTurnTime / .seconds(1))) s"
+        )
+    }
+
+    private func labelledStopWord(answer: String) async throws {
+        let runId = try await sendTurn(Prompt.stopWordSecond)
+        try await waitFor("a streamed text", within: .seconds(30)) {
+            streamed(runId) >= 1 ? true : nil
+        }
+        let stopRunId = try await sendTurn(Prompt.labelledStop)
+        guard stopRunId != runId else {
+            throw ProbeFailure("the labelled stop word was acknowledged as the reply's own run")
+        }
+        let ending = try await ending(of: stopRunId, within: .seconds(30))
+        guard ending.0 == .final, ending.1 == StopCommand.abortNotice else {
+            throw ProbeFailure(
+                "the stop turn ended as \(ending.0) with \(ending.1.count) characters, not final with the notice"
+            )
+        }
+        // The client ignores the reply's events once the stop turn takes over: read them as received.
+        let replyEnd = try await waitFor("the reply's end", within: .seconds(15)) {
+            transport.chatEvents.first { $0.runId == runId && $0.isEnd }
+        }
+        guard case let .aborted(message) = replyEnd.kind else {
+            throw ProbeFailure("the reply ended as \(replyEnd.endName), not aborted")
+        }
+        let partial = message?.text ?? ""
+        guard partial.count < answer.count, answer.hasPrefix(partial) else {
+            throw ProbeFailure("the aborted reply has \(partial.count) characters; expected part of the answer")
+        }
+        var splitter = SpeechSplitter()
+        var spoken = events.texts(runId: stopRunId).flatMap { splitter.update($0, isFinal: false) }
+        spoken += splitter.update(ending.1, isFinal: true)
+        guard spoken.isEmpty else {
+            throw ProbeFailure("the speech splitter would speak \(spoken.count) sentences of the stop turn")
+        }
+        Output.line(
+            "labelled stop word: the reply ended aborted with \(partial.count) of \(answer.count) characters; "
+                + "the stop turn ended final with exactly the abort notice, and the splitter speaks none of it"
+        )
+    }
+}
+
+private extension ChatEvent {
+    var isEnd: Bool {
+        switch kind {
+        case .final, .aborted, .error: true
+        case .status, .delta, .unknown: false
+        }
+    }
+
+    /// How the run ended, for a failure message: never its text.
+    var endName: String {
+        switch kind {
+        case .final: "final"
+        case .aborted: "aborted"
+        case .error: "error"
+        case .status, .delta, .unknown: "not ended"
+        }
+    }
+
+    /// True when the event's text, live or final, holds the gateway's abort notice.
+    var holdsAbortNotice: Bool {
+        let text: String? = switch kind {
+        case let .delta(text, _, snapshot): snapshot?.text ?? text
+        case let .final(message), let .aborted(message): message?.text
+        case .status, .error, .unknown: nil
+        }
+        return text?.contains(StopCommand.abortNotice) == true
     }
 }

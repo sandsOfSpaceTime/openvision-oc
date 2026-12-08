@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OpenVision OC: the gateway contract test (docs/fork/PLAN.md section 12, layer 3; decisions 41-52).
+# OpenVision OC: the gateway contract test (docs/fork/PLAN.md section 12, layer 3; decisions 41-53).
 # The one script CI calls, and the same on the PC: outside a container it builds contract/Dockerfile
 # and runs itself inside it. Inside, it installs OpenClaw at .openclaw-version, builds and tests
 # gateway-probe, starts a throwaway gateway on loopback with token auth and a fake model, and runs
@@ -288,6 +288,9 @@ probe finished-offline 120 "$main"
 
 echo "== abort: chat.abort stops the run"
 probe abort 90 "$main"
+
+echo "== stop-word: a message that is only a stop word stops the reply, bare and behind a label"
+probe stop-word 120 "$main"
 
 echo "== revoke: the device is revoked while connected"
 probe revoke 150 "$main" &

@@ -1,0 +1,187 @@
+// OpenVision OC - WakePhraseMatcher.swift
+// The wake phrase (docs/fork/PLAN.md sections 7 and 12; docs/fork/DECISIONS.md 55): matched on
+// normalised words in the on-device recognizer's partial and revised transcripts, with the words
+// said after it kept as the start of the request, a 2-second cooldown, and counters for
+// Diagnostics. Pure: the time of each transcript comes in as a parameter.
+
+/// Finds the wake phrase in one utterance's transcript as the recognizer revises it.
+///
+/// - Words are compared lowercased, with letters and digits only: apostrophes are dropped and
+///   other punctuation separates words. The phrase matches a run of words whose letters, joined,
+///   equal the phrase's, so "Hey, Jarvis!" and "heyjarvis" match "hey jarvis", and "open claw"
+///   matches "openclaw".
+/// - Each update carries the utterance's whole transcript so far, replacing the last one. An
+///   occurrence already seen in the utterance never wakes again, even when a revision drops the
+///   phrase and brings it back. `isFinal` ends the utterance.
+/// - After a wake, the phrase is ignored for `cooldown`, so a repeated word doesn't wake twice.
+public struct WakePhraseMatcher: Sendable {
+    public static let defaultPhrase = "hey jarvis"
+    public static let cooldown = Duration.seconds(2)
+    /// Phrase words at least this long count toward a miss.
+    static let missWordLength = 4
+
+    public enum Update: Sendable, Equatable {
+        /// The phrase was heard. `request` is what followed it in the same utterance so far.
+        case wake(request: String)
+        /// After a wake, the same utterance grew or was revised: the request is now this.
+        case request(String)
+    }
+
+    /// The phrase, as normalised words.
+    public let phraseWords: [String]
+    /// Wakes so far.
+    public private(set) var hits = 0
+    /// Utterances that ended without the phrase but with one of its words of 4 or more letters,
+    /// such as "Jarvis, what time is it?": a sign the recognizer misheard the phrase.
+    public private(set) var misses = 0
+
+    private let joinedPhrase: String
+    private var lastWake: Duration?
+    /// Occurrences already handled in this utterance; it never goes down until the utterance ends.
+    private var seenOccurrences = 0
+    /// The occurrence that woke in this utterance, and the word index just after it.
+    private var wake: (occurrence: Int, wordEnd: Int)?
+    private var lastRequest: String?
+
+    /// - Parameter phrase: falls back to "hey jarvis" when it has no letters or digits.
+    public init(phrase: String = Self.defaultPhrase) {
+        var words = Self.words(in: phrase).map(\.normalized)
+        if words.isEmpty {
+            words = Self.words(in: Self.defaultPhrase).map(\.normalized)
+        }
+        phraseWords = words
+        joinedPhrase = words.joined()
+    }
+
+    /// Takes the utterance's whole transcript so far, at `time` on a monotonic clock.
+    public mutating func update(_ transcript: String, isFinal: Bool, at time: Duration) -> Update? {
+        let words = Self.words(in: transcript)
+        let occurrences = occurrences(in: words)
+        var update: Update?
+        if occurrences.count > seenOccurrences {
+            for index in seenOccurrences..<occurrences.count {
+                if let lastWake, time - lastWake < Self.cooldown {
+                    continue
+                }
+                lastWake = time
+                hits += 1
+                wake = (index, occurrences[index].upperBound)
+                let request = Self.request(in: transcript, words: words, after: occurrences[index].upperBound)
+                lastRequest = request
+                update = .wake(request: request)
+            }
+            seenOccurrences = occurrences.count
+        }
+        if update == nil, let current = wake {
+            let wordEnd = current.occurrence < occurrences.count
+                ? occurrences[current.occurrence].upperBound
+                : current.wordEnd
+            wake = (current.occurrence, wordEnd)
+            let request = Self.request(in: transcript, words: words, after: wordEnd)
+            if request != lastRequest {
+                lastRequest = request
+                update = .request(request)
+            }
+        }
+        if isFinal {
+            let heardWord = words.contains { word in
+                word.normalized.count >= Self.missWordLength && phraseWords.contains(word.normalized)
+            }
+            if seenOccurrences == 0, heardWord {
+                misses += 1
+            }
+            seenOccurrences = 0
+            wake = nil
+            lastRequest = nil
+        }
+        return update
+    }
+
+    // MARK: Words
+
+    struct Word {
+        let normalized: String
+        let range: Range<String.Index>
+    }
+
+    /// The transcript's words: runs of letters, digits and apostrophes, lowercased, with the
+    /// apostrophes dropped.
+    static func words(in text: String) -> [Word] {
+        var result: [Word] = []
+        var start: String.Index?
+        var normalized = ""
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character.isLetter || character.isNumber || apostrophes.contains(character) {
+                if start == nil {
+                    start = index
+                }
+                if !apostrophes.contains(character) {
+                    normalized += character.lowercased()
+                }
+            } else if let wordStart = start {
+                if !normalized.isEmpty {
+                    result.append(Word(normalized: normalized, range: wordStart..<index))
+                }
+                start = nil
+                normalized = ""
+            }
+            index = text.index(after: index)
+        }
+        if let wordStart = start, !normalized.isEmpty {
+            result.append(Word(normalized: normalized, range: wordStart..<text.endIndex))
+        }
+        return result
+    }
+
+    private static let apostrophes: Set<Character> = ["'", "\u{2019}", "\u{2018}", "\u{02BC}"]
+
+    /// The phrase's occurrences, as word index ranges, in order and not overlapping.
+    private func occurrences(in words: [Word]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        var start = 0
+        while start < words.count {
+            var joined = ""
+            var end = start
+            var found = false
+            while end < words.count {
+                joined += words[end].normalized
+                end += 1
+                if joined == joinedPhrase {
+                    found = true
+                    break
+                }
+                if !joinedPhrase.hasPrefix(joined) {
+                    break
+                }
+            }
+            if found {
+                result.append(start..<end)
+                start = end
+            } else {
+                start += 1
+            }
+        }
+        return result
+    }
+
+    /// The original text after word `wordEnd - 1`, without the punctuation and spaces between.
+    private static func request(in transcript: String, words: [Word], after wordEnd: Int) -> String {
+        guard wordEnd > 0, wordEnd <= words.count else { return "" }
+        return String(transcript[words[wordEnd - 1].range.upperBound...]).trimmingSeparators()
+    }
+}
+
+extension String {
+    /// Drops leading whitespace and punctuation, such as the comma in "Hey Jarvis, what time is
+    /// it?", and trailing whitespace. Symbols such as "₹" stay.
+    fileprivate func trimmingSeparators() -> String {
+        let start = firstIndex { !$0.isWhitespace && !$0.isPunctuation } ?? endIndex
+        var end = endIndex
+        while end > start, self[index(before: end)].isWhitespace {
+            end = index(before: end)
+        }
+        return String(self[start..<end])
+    }
+}

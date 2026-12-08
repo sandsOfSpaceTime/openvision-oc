@@ -11,6 +11,9 @@ and its copyright line:
 
 > Copyright (c) 2026 OpenVision Contributors
 
+`Packages/OVCore/Sources/OVCore/SpeechSplitter.swift` (session 3.1) starts from the sentence
+boundary rule of upstream's `TextChunking` in `OpenVision/Views/VoiceAgent/VoiceAgentViewModel.swift`.
+
 ## swift-crypto
 
 <https://github.com/apple/swift-crypto>, Apache License 2.0. `Packages/OVCore` depends on it
@@ -35,7 +38,7 @@ BoringSSL, whose licences are listed in swift-crypto's `NOTICE.txt` and `LICENSE
 ## OpenClaw: OpenClawKit and the gateway packages
 
 <https://github.com/openclaw/openclaw>, MIT License, at release 2026.11.3 (tag `v2026.11.3`,
-commit `847611dc`). Sessions 2.1 and 2.2 port logic from it into `Packages/OVCore` and
+commit `847611dc`). Sessions 2.1, 2.2 and 3.1 port logic from it into `Packages/OVCore` and
 `Tools/gateway-probe`, and each ported file names its sources in its header:
 
 | `Packages/OVCore` file | Ported from |
@@ -54,6 +57,7 @@ commit `847611dc`). Sessions 2.1 and 2.2 port logic from it into `Packages/OVCor
 | `Sources/OVCore/ChatReplyRecovery.swift` (session 2.2) | `packages/gateway-client/src/run-recovery-text.ts` |
 | `Sources/OVCore/URLSessionGatewayTransport.swift` (session 2.2) | OpenClawKit's `GatewayWebSocketTransport.swift`: the 16 MiB message limit |
 | `Tests/OVCoreTests/ScriptedTransport.swift` (session 2.2) | the waiters of `FakeGatewayWebSocketTask` in OpenClawKit's `Tests/OpenClawKitTests/GatewayNodeSessionTests.swift` |
+| `Sources/OVCore/StopCommand.swift` (session 3.1) | `src/auto-reply/reply/abort-trigger-text.ts`: the stop words, verbatim, and their normalisation; `abort-primitives.ts`; `mentions.ts` (`stripStructuralPrefixes`) and `history.ts`; `abort.ts` (`formatAbortReplyText`): the abort notice |
 
 `Tools/gateway-probe/contract/fake-model.mjs` (session 2.2) follows the chat-completion chunks of
 OpenClaw's `scripts/e2e/mock-openai-server.mjs`. The contract test installs OpenClaw itself from
