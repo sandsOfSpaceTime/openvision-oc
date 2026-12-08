@@ -180,11 +180,14 @@ public actor GatewayClient {
     // MARK: Requests
 
     /// Sends one turn. To retry after `connectionLost` or `timedOut`, send the same turn again: its
-    /// idempotency key makes the gateway run it once.
-    public func send(_ turn: ChatTurn) async throws(GatewayClientError) -> ChatSendAck {
-        let ack: ChatSendAck = try await request(GatewayMethod.chatSend, params: turn.params)
-        acknowledged(ack)
-        return ack
+    /// idempotency key makes the gateway run it once. A message that is only a stop word comes back
+    /// `.stopped`: the gateway aborted the session's runs and started none.
+    public func send(_ turn: ChatTurn) async throws(GatewayClientError) -> ChatSendReply {
+        let reply: ChatSendReply = try await request(GatewayMethod.chatSend, params: turn.params)
+        if case let .accepted(ack) = reply {
+            acknowledged(ack)
+        }
+        return reply
     }
 
     /// Stops a run, or every run in the session when `runId` is nil.

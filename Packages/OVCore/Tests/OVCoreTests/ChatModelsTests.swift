@@ -73,6 +73,26 @@ struct ChatModelsTests {
             ChatAbortParams(sessionKey: "agent:main:glasses", runId: "test-run-2")
         ))
         #expect(params == .object(["sessionKey": .string("agent:main:glasses"), "runId": .string("test-run-2")]))
+        let sent = try Fixtures.decode(ResponseFrame<ChatSendReply>.self, from: "frames/chat-send-ack.json")
+        #expect(sent.payload?.ack?.runId == "test-run-1")
+        #expect(sent.payload?.stopResult == nil)
+    }
+
+    @Test("chat.send's answer to a stop word decodes as stopped; an answer of neither shape fails")
+    func stopAnswer() throws {
+        let decoder = GatewayJSON.decoder()
+        let json = #"{"ok":true,"aborted":true,"runIds":["test-run-1"],"warning":"partial not saved"}"#
+        let stopped = try decoder.decode(ChatSendReply.self, from: Data(json.utf8))
+        #expect(stopped.ack == nil)
+        let result = try #require(stopped.stopResult)
+        #expect(result.isOk)
+        #expect(result.aborted)
+        #expect(result.runIds == ["test-run-1"])
+        let idle = try decoder.decode(ChatSendReply.self, from: Data(#"{"ok":true,"aborted":false,"runIds":[]}"#.utf8))
+        #expect(idle.stopResult?.aborted == false)
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(ChatSendReply.self, from: Data(#"{"status":"started"}"#.utf8))
+        }
     }
 
     @Test("chat.history gives the in-flight run, and each message's text, run and id")

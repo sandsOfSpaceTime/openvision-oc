@@ -26,7 +26,7 @@ struct GatewayClientRequestTests {
         #expect(request.params["idempotencyKey"]?.string == turn.params.idempotencyKey)
         #expect(request.params["queueMode"]?.string == "interrupt")
         socket.deliver(try Frames.patched(Frames.fixture("chat-send-ack.json"), id: request.id))
-        let ack = try await pending.value
+        let ack = try #require(try await pending.value.ack)
         #expect(ack.runId == "test-run-1")
         #expect(ack.status == "started")
     }
@@ -63,7 +63,7 @@ struct GatewayClientRequestTests {
         #expect(resent.params["idempotencyKey"] == sent.params["idempotencyKey"])
         #expect(resent.id != sent.id)
         next.deliver(Frames.response(id: resent.id, payload: ["runId": "test-run-2", "status": "in_flight"]))
-        #expect(try await second.value.status == "in_flight")
+        #expect(try await second.value.ack?.status == "in_flight")
     }
 
     @Test("No reply in 30 s fails with timedOut")
@@ -141,11 +141,31 @@ struct GatewayClientRequestTests {
         let pending = Task { try await client.send(ChatTurn(sessionKey: Self.session, message: "Hello")) }
         let request = try await socket.nextRequest()
         socket.deliver(Frames.response(id: request.id, payload: ["runId": "test-run-2", "status": "ok"]))
-        #expect(try await pending.value.status == "ok")
+        #expect(try await pending.value.ack?.status == "ok")
         let lookup = try await socket.nextRequest()
         #expect(lookup.method == GatewayMethod.chatHistory)
         socket.deliver(Frames.history(id: lookup.id, messages: [Frames.assistantMessage("Hi.", runId: "test-run-2")]))
         #expect(await harness.log.nextReply() == .ended(runId: "test-run-2", outcome: .final, text: "Hi."))
+    }
+
+    @Test("A stop word's answer comes back stopped: no run is followed and nothing is looked up")
+    func stopWordAnswer() async throws {
+        let harness = try ClientHarness()
+        let socket = try await harness.paired()
+        let client = harness.client
+        let pending = Task { try await client.send(ChatTurn(sessionKey: Self.session, message: "stop")) }
+        let request = try await socket.nextRequest()
+        let answer: [String: Any] = ["ok": true, "aborted": true, "runIds": ["test-run-1"]]
+        socket.deliver(Frames.response(id: request.id, payload: answer))
+        let reply = try await pending.value
+        #expect(reply.ack == nil)
+        #expect(reply.stopResult?.runIds == ["test-run-1"])
+        // The next request out is the one asked for next, not a chat.history lookup.
+        let next = Task { try await client.abort() }
+        let abort = try await socket.nextRequest()
+        #expect(abort.method == GatewayMethod.chatAbort)
+        socket.deliver(try Frames.patched(Frames.fixture("chat-abort-result.json"), id: abort.id))
+        _ = try await next.value
     }
 }
 

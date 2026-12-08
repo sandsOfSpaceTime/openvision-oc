@@ -198,15 +198,21 @@ final class ProbeSession {
 
     /// Sends one turn and returns its run id.
     func sendTurn(_ message: String) async throws -> String {
-        let turn = ChatTurn(sessionKey: GatewayClient.defaultSessionKey, message: message)
-        let ack: ChatSendAck
-        do {
-            ack = try await client.send(turn)
-        } catch {
-            throw ProbeFailure("chat.send failed: \(error.probeDescription)")
+        guard let ack = try await sendMessage(message).ack else {
+            throw ProbeFailure("chat.send took the message as a stop command")
         }
         Output.line("chat.send acknowledged: \(ack.status)")
         return ack.runId
+    }
+
+    /// Sends one message and returns the gateway's answer: a turn, or a stop command's result.
+    func sendMessage(_ message: String) async throws -> ChatSendReply {
+        let turn = ChatTurn(sessionKey: GatewayClient.defaultSessionKey, message: message)
+        do {
+            return try await client.send(turn)
+        } catch {
+            throw ProbeFailure("chat.send failed: \(error.probeDescription)")
+        }
     }
 
     /// Waits for the run to end and returns how, with its text.
