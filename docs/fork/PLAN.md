@@ -346,7 +346,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 | Off | Nothing is listening. Pocket mode also drops back here if iOS won't give the microphone back after an interruption | You start Pocket mode with the app on screen (its button, or a Siri shortcut that opens the app), or tap the "Tap to resume" notification |
 | Armed | On-device recognition runs continuously and looks for the wake phrase | The wake phrase is heard |
 | Capturing | An earcon plays; your words are transcribed until you stop talking | Silence detected, then a short grace period |
-| Thinking | The transcript (and a photo, if asked for) is sent with `chat.send` | The first streamed sentence arrives, or an error or 30 s timeout |
+| Thinking | The transcript (and a photo, if asked for) is sent with `chat.send` | The first streamed sentence arrives, or an error. At 30 s without one, a "still working" cue plays and it keeps waiting; at 2 minutes it goes back to Armed without aborting the run: the reply still lands in the chat, and the next request interrupts the run if it is still going. Both times are settings (decision 56) |
 | Speaking | Sentences play through the glasses as they stream in | The reply ends, or you interrupt |
 | Follow-up | For about 6 seconds you can ask again without the wake word | You speak (back to Capturing) or the window ends (back to Armed) |
 
@@ -381,7 +381,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 - Default voice: Apple's speech synthesis with an enhanced `en-IN` voice, which starts speaking almost at once. Download the enhanced voice in iOS settings first.
 - Option: on-device Kokoro (already in upstream). Measure its start-up delay on the iPhone 14 before making it the default.
 - Speak each finished sentence as it streams in, using upstream's sentence chunker. Skip code blocks and URLs; summarise lists as "three items: ...".
-- Track what has already been spoken. Just before every `final`, the gateway clears the live text with an empty `replace` (decision 46): that isn't new text, and the final continues from what was spoken. If a text no longer starts with what was spoken, speak nothing more of that reply. Never speak the gateway's abort notice, "⚙️ Agent was aborted.", which ends a run stopped by a stop word (decision 51).
+- Track what has already been spoken. Just before every `final`, the gateway clears the live text with an empty `replace` (decision 46): that isn't new text, and the final continues from what was spoken. If a text no longer starts with what was spoken, speak nothing more of that reply. Never speak the gateway's abort notice, "⚙️ Agent was aborted.". It ends a turn that reply dispatch takes as a stop once it strips a "Name: " prefix, such as "Jarvis: stop"; a message that is only a stop word, sent with `chat.send`, ends the run as aborted with no notice (decision 53).
 - Earcons for armed, captured, sent, error and pairing needed, so you know the state without looking.
 
 **Background and lock screen**
@@ -620,7 +620,7 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 - A small Swift command-line probe, `Tools/gateway-probe`, drives `OVCore`'s `GatewayClient`: the same connection code the app runs. It runs on a Linux runner, because GitHub's Mac runners are often short of capacity and OpenClaw itself runs on Linux. It uses the app's `URLSessionWebSocketTask` transport where that works on Linux, otherwise a swift-nio one; the simulator and device tests then cover the app's transport.
 - CI installs OpenClaw at the version in one file, `.openclaw-version` (`npm install -g openclaw@2026.11.3 --allow-scripts=openclaw --before=<its publish time>`, Node 24, so its unpinned dependencies resolve as they were at its release). It starts a throwaway gateway on loopback with token auth, from its own config rather than `--dev`, which deletes the main agent the session key needs, and with automatic approval of local devices turned off.
 - A fake OpenAI-compatible model (a short script that streams a canned answer) is registered as a custom provider, so a real streamed reply flows with no API key and no cost.
-- The probe connects with the shared token and gets `PAIRING_REQUIRED`; a second try before approval gets the same request id. CI approves that exact request id, then the probe reconnects with only its device token, sends a turn, checks the deltas and `final`, drops the socket mid-reply, reconnects and adopts the in-flight run. A wrong shared token must stop it. A stop word sent during a reply ends the run with the gateway's abort notice, which the app never speaks. Last, CI revokes the device and the probe checks that it stops without retrying.
+- The probe connects with the shared token and gets `PAIRING_REQUIRED`; a second try before approval gets the same request id. CI approves that exact request id, then the probe reconnects with only its device token, sends a turn, checks the deltas and `final`, drops the socket mid-reply, reconnects and adopts the in-flight run. A wrong shared token must stop it. A message that is only a stop word, sent during a reply, ends the run as aborted: bare, `chat.send` answers with the abort result and no notice comes; behind a label, as in "Contract test: stop.", the stop turn ends with exactly the abort notice, which the app never speaks (decision 53). Last, CI revokes the device and the probe checks that it stops without retrying.
 - The frames this run records, from the throwaway gateway only and with text, ids, tokens and timestamps replaced, are the fixtures for the layer-1 reducer tests.
 - Before upgrading OpenClaw on the VPS, bump `.openclaw-version` and let CI run. You learn whether the app still works with the new gateway before your phone does.
 
@@ -993,8 +993,10 @@ in Packages/OVCore, plus one contract-test step:
    nothing, and the abort notice (decision 51) is never spoken.
 5. Table-driven tests for all of these.
 6. A contract-test step: a message that is only a stop word, sent during a
-   reply, ends the run with exactly the notice the splitter suppresses, so
-   an OpenClaw upgrade that changes it fails CI.
+   reply, ends the run. Bare, chat.send answers with the abort result and no
+   notice comes; behind a label ("Contract test: stop.") the stop turn ends
+   with exactly the notice the splitter suppresses (decision 53). An
+   OpenClaw upgrade that changes either fails CI.
 
 No app code in this session. Run swift test, push, watch the Linux checks
 and the contract job until green, and open a PR.
