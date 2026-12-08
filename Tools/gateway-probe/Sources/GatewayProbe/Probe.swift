@@ -45,6 +45,7 @@ enum Step: String, CaseIterable, Sendable {
     case drop
     case finishedOffline = "finished-offline"
     case abort
+    case stopWord = "stop-word"
     case revoke
 
     /// The most a step may take before the probe gives up; run.sh's timeouts are a little longer.
@@ -54,7 +55,7 @@ enum Step: String, CaseIterable, Sendable {
             .seconds(60)
         case .drop, .finishedOffline:
             .seconds(90)
-        case .pair, .revoke:
+        case .pair, .revoke, .stopWord:
             .seconds(120)
         case .pairRemote:
             .seconds(150)
@@ -66,7 +67,7 @@ enum Step: String, CaseIterable, Sendable {
     }
 
     var needsAnswer: Bool {
-        [.chat, .drop, .finishedOffline, .abort].contains(self)
+        [.chat, .drop, .finishedOffline, .abort, .stopWord].contains(self)
     }
 }
 

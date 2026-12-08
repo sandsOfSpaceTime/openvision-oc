@@ -196,6 +196,21 @@ final class RecordingTransport: GatewayTransport, Sendable {
         }
     }
 
+    /// Every `chat` event received, decoded as `GatewayClient` decodes them. Unlike the client's
+    /// replies, these include a run's events after another run took over.
+    var chatEvents: [ChatEvent] {
+        let encoder = JSONEncoder()
+        let decoder = GatewayJSON.decoder()
+        return frames.compactMap { recorded in
+            guard recorded.direction == .received, recorded.type == "event",
+                  recorded.frame["event"]?.string == "chat",
+                  let payload = recorded.frame["payload"],
+                  let data = try? encoder.encode(payload)
+            else { return nil }
+            return try? decoder.decode(ChatEvent.self, from: data)
+        }
+    }
+
     // MARK: Recording
 
     fileprivate func record(_ text: String, socket: Int, direction: RecordedFrame.Direction) {
