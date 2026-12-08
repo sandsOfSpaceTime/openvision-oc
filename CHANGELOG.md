@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 3.1 · Voice logic in OVCore (2026-12-08)
+
+#### Added
+- The voice pipeline's logic in `Packages/OVCore`, pure and tested on Linux, with no app code yet:
+  - `WakePhraseMatcher`: the wake phrase ("hey jarvis" by default, configurable) in the recognizer's partial and revised transcripts, the words after it kept as the request's start, a 2 s cooldown, and hit and miss counters (decision 55);
+  - `StopCommand`: OpenClaw's stop words, normalisation and abort notice, ported from 2026.11.3, so a request that is only "stop" aborts the run and is never sent (decision 54);
+  - `PocketMode`: section 7's state machine, returning the actions each event asks for. Thinking never aborts a run on time: a "still working" cue at 30 s, back to Armed at 2 minutes with the reply still landing in the chat, both settings (decision 56);
+  - `SpeechSplitter`: splits a streaming reply into sentences for speech, keeps abbreviations, decimals, rupee amounts and list items whole, skips code blocks and URLs, speaks nothing twice, and never speaks the abort notice (decision 57)
+- The contract test's `stop-word` step: during a reply, a bare "stop" is answered as a stop and ends the reply aborted with no notice, and "Contract test: stop." ends the reply and its own turn ends with exactly the notice OVCore holds back. An OpenClaw upgrade that changes either fails CI
+- Decisions 53 to 57, and device test D21 (stop word), to run once session 3.2 wires the voice pipeline
+
+#### Changed
+- `GatewayClient.send` returns `ChatSendReply`: the turn's acknowledgement, or the gateway's stop answer for a message that is only a stop word, which it used to reject as an invalid response (decision 53, correcting 51)
+- `docs/fork/PLAN.md`: stop commands and the stop-word contract step in session 3.1; the abort notice comes only from a stop word behind a label; Thinking's timeout no longer aborts the run
+
 ### Fix · Contract test: a challenge lost with the WebSocket upgrade (2026-12-06)
 
 #### Fixed
