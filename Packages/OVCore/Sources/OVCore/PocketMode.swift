@@ -1,0 +1,356 @@
+// OpenVision OC - PocketMode.swift
+// Pocket mode's voice loop as a pure state machine (docs/fork/PLAN.md section 7;
+// docs/fork/DECISIONS.md 56): each event moves it between Off, Armed, Capturing, Thinking,
+// Speaking, Follow-up and paused, and returns the actions the app must take. No clock and no I/O:
+// timers are actions, and the app sends `timeout` when one fires.
+
+/// Pocket mode's states, events and the actions each transition asks for.
+///
+/// The app speaks a reply's sentences only in Speaking. `replyEnded` and `replyFailed` always
+/// refer to the latest request the app sent; the chat-stream reducer ignores older runs.
+public struct PocketMode: Sendable, Equatable {
+    public struct Settings: Sendable, Equatable {
+        /// With no sentence by then, Thinking plays the "still working" cue and keeps waiting.
+        public var stillWorkingAfter: Duration
+        /// With no sentence by then, Thinking goes back to Armed without aborting the run.
+        public var giveUpAfter: Duration
+        /// How long Follow-up takes a question without the wake phrase.
+        public var followUpWindow: Duration
+
+        public init(
+            stillWorkingAfter: Duration = .seconds(30),
+            giveUpAfter: Duration = .seconds(120),
+            followUpWindow: Duration = .seconds(6)
+        ) {
+            self.stillWorkingAfter = stillWorkingAfter
+            self.giveUpAfter = giveUpAfter
+            self.followUpWindow = followUpWindow
+        }
+    }
+
+    /// Why listening is paused. Both can hold at once; listening resumes when neither does.
+    public struct PauseReasons: OptionSet, Sendable, Hashable {
+        public let rawValue: Int
+
+        public init(rawValue: Int) {
+            self.rawValue = rawValue
+        }
+
+        /// A phone call, Siri or "Hey Meta" took the audio.
+        public static let interruption = PauseReasons(rawValue: 1 << 0)
+        /// The glasses were taken off.
+        public static let glassesOff = PauseReasons(rawValue: 1 << 1)
+    }
+
+    public enum State: Sendable, Equatable {
+        /// Nothing is listening.
+        case off
+        /// Listening for the wake phrase.
+        case armed
+        /// Transcribing the request until you stop talking.
+        case capturing
+        /// Waiting for the reply's first sentence. `unsent` holds a request captured while the
+        /// gateway was unreachable, sent when the connection returns.
+        case thinking(unsent: String?)
+        /// The reply plays.
+        case speaking
+        /// A short window to ask again without the wake phrase.
+        case followUp
+        case paused(PauseReasons)
+    }
+
+    public enum Timer: Sendable, Equatable, CaseIterable {
+        case stillWorking
+        case giveUp
+        case followUp
+    }
+
+    public enum Cue: Sendable, Equatable, CaseIterable {
+        case armed
+        case capturing
+        case sent
+        case stillWorking
+        case error
+        /// Listening stopped and needs a tap.
+        case stopped
+        /// Spoken: "listening again", after an interruption.
+        case listeningAgain
+    }
+
+    public enum Event: Sendable, Equatable {
+        /// You started Pocket mode with the app on screen, or tapped "Tap to resume".
+        case start
+        /// "Stop OpenVision".
+        case stop
+        /// The wake phrase was heard.
+        case wake
+        /// You started talking (used in Follow-up).
+        case speechStarted
+        /// You stopped talking; the request is what you said. A request that is only a stop word
+        /// is taken as `stopCommand`.
+        case speechEnded(request: String)
+        /// What you said was only a stop word, such as "stop" heard while a reply plays.
+        case stopCommand
+        /// The reply's first sentence is ready to speak.
+        case firstSentence
+        /// The reply ended and everything it gave the speaker has played.
+        case replyEnded
+        /// The reply ended with an error.
+        case replyFailed(message: String?)
+        /// Speech of more than about 600 ms while a reply plays.
+        case bargeIn
+        case interruptionBegan
+        case interruptionEnded
+        /// iOS wouldn't restart the microphone after an interruption.
+        case microphoneRefused
+        case glassesOff
+        case glassesOn
+        case connectionLost
+        case connectionRestored
+        case timeout(Timer)
+    }
+
+    public enum Action: Sendable, Equatable {
+        case startListening
+        case pauseListening
+        case resumeListening
+        case stopListening
+        case play(Cue)
+        /// `chat.send`; `interruptRun` asks for queueMode `interrupt`, because an earlier run is
+        /// still going (docs/fork/PLAN.md section 6).
+        case send(request: String, interruptRun: Bool)
+        /// `chat.abort` for the session.
+        case abortRun
+        case stopPlayback
+        /// Speak a short version of the gateway's error message.
+        case speakError(String?)
+        case startTimer(Timer, Duration)
+        case cancelTimers
+        /// "Listening stopped. Tap to resume."
+        case postResumeNotification
+        case logMicrophoneRefused
+    }
+
+    public let settings: Settings
+    public private(set) var state: State
+    /// The gateway connection, as `GatewayClient` last reported it.
+    public private(set) var isConnected: Bool
+    /// A request was sent and its run hasn't ended, even if the app stopped waiting for it.
+    public private(set) var runInProgress: Bool
+
+    public init(settings: Settings = Settings(), isConnected: Bool) {
+        self.init(state: .off, isConnected: isConnected, runInProgress: false, settings: settings)
+    }
+
+    init(state: State, isConnected: Bool, runInProgress: Bool, settings: Settings = Settings()) {
+        self.state = state
+        self.isConnected = isConnected
+        self.runInProgress = runInProgress
+        self.settings = settings
+    }
+
+    /// Applies `event` and returns the actions to take, in order.
+    public mutating func handle(_ event: Event) -> [Action] {
+        switch event {
+        case .start, .stop, .microphoneRefused:
+            lifecycle(event)
+        case .wake, .speechStarted, .speechEnded, .stopCommand, .bargeIn:
+            listening(event)
+        case .firstSentence, .replyEnded, .replyFailed, .timeout:
+            reply(event)
+        case .interruptionBegan, .interruptionEnded, .glassesOff, .glassesOn:
+            pausing(event)
+        case .connectionLost, .connectionRestored:
+            connection(event)
+        }
+    }
+
+    private func startTimer(_ timer: Timer) -> Action {
+        switch timer {
+        case .stillWorking: .startTimer(.stillWorking, settings.stillWorkingAfter)
+        case .giveUp: .startTimer(.giveUp, settings.giveUpAfter)
+        case .followUp: .startTimer(.followUp, settings.followUpWindow)
+        }
+    }
+
+    private mutating func move(to state: State, _ actions: [Action]) -> [Action] {
+        self.state = state
+        return actions
+    }
+}
+
+// MARK: Transitions
+
+extension PocketMode {
+    private mutating func lifecycle(_ event: Event) -> [Action] {
+        switch (event, state) {
+        case (.start, .off):
+            return move(to: .armed, [.startListening, .play(.armed)])
+        case (.stop, .off), (.start, _):
+            return []
+        case (.stop, _):
+            return move(to: .off, [.cancelTimers, .stopPlayback, .stopListening])
+        case (.microphoneRefused, .armed), (.microphoneRefused, .paused):
+            return move(to: .off, [.stopListening, .play(.stopped), .postResumeNotification, .logMicrophoneRefused])
+        default:
+            return []
+        }
+    }
+
+    private mutating func listening(_ event: Event) -> [Action] {
+        switch (event, state) {
+        case (.wake, _):
+            return wake()
+        case (.speechStarted, .followUp):
+            return move(to: .capturing, [.cancelTimers, .play(.capturing)])
+        case let (.speechEnded(request), .capturing):
+            return speechEnded(request)
+        case (.stopCommand, _):
+            return stopCommand()
+        case (.bargeIn, .speaking):
+            runInProgress = false
+            return move(to: .capturing, [.stopPlayback, .abortRun, .play(.capturing)])
+        default:
+            return []
+        }
+    }
+
+    private mutating func reply(_ event: Event) -> [Action] {
+        switch (event, state) {
+        case (.firstSentence, .thinking(unsent: nil)):
+            return move(to: .speaking, [.cancelTimers])
+        case (.replyEnded, .thinking(unsent: nil)):
+            runInProgress = false
+            return move(to: .followUp, [.cancelTimers, startTimer(.followUp)])
+        case (.replyEnded, .speaking):
+            runInProgress = false
+            return move(to: .followUp, [startTimer(.followUp)])
+        case let (.replyFailed(message), .thinking(unsent: nil)):
+            runInProgress = false
+            return move(to: .armed, [.cancelTimers, .play(.error), .speakError(message)])
+        case let (.replyFailed(message), .speaking):
+            runInProgress = false
+            return move(to: .armed, [.play(.error), .speakError(message)])
+        case (.replyEnded, _), (.replyFailed, _):
+            // A run the app stopped waiting for ended: only the flag changes.
+            runInProgress = false
+            return []
+        case let (.timeout(timer), _):
+            return timeout(timer)
+        default:
+            return []
+        }
+    }
+
+    private mutating func pausing(_ event: Event) -> [Action] {
+        switch event {
+        case .interruptionBegan:
+            pause(.interruption)
+        case .interruptionEnded:
+            resume(.interruption, cue: .listeningAgain)
+        case .glassesOff:
+            pause(.glassesOff)
+        case .glassesOn:
+            resume(.glassesOff, cue: .armed)
+        default:
+            []
+        }
+    }
+
+    private mutating func connection(_ event: Event) -> [Action] {
+        isConnected = event == .connectionRestored
+        guard isConnected, case let .thinking(unsent?) = state else { return [] }
+        return move(to: .thinking(unsent: nil), send(unsent))
+    }
+
+    private mutating func wake() -> [Action] {
+        switch state {
+        case .armed:
+            return move(to: .capturing, [.play(.capturing)])
+        case .thinking:
+            // The run keeps going: the next request steers it with queueMode interrupt.
+            return move(to: .capturing, [.cancelTimers, .play(.capturing)])
+        case .speaking:
+            runInProgress = false
+            return move(to: .capturing, [.stopPlayback, .abortRun, .play(.capturing)])
+        case .followUp:
+            return move(to: .capturing, [.cancelTimers, .play(.capturing)])
+        case .off, .capturing, .paused:
+            return []
+        }
+    }
+
+    private mutating func speechEnded(_ request: String) -> [Action] {
+        if StopCommand.isStopCommand(request) {
+            return stopCommand()
+        }
+        let request = StopCommand.trimJS(request)
+        guard !request.isEmpty else {
+            return move(to: .armed, [])
+        }
+        let timers = [startTimer(.stillWorking), startTimer(.giveUp)]
+        guard isConnected else {
+            return move(to: .thinking(unsent: request), timers)
+        }
+        return move(to: .thinking(unsent: nil), send(request) + timers)
+    }
+
+    /// Sends `request`, steering a run that is still going.
+    private mutating func send(_ request: String) -> [Action] {
+        let interrupt = runInProgress
+        runInProgress = true
+        return [.send(request: request, interruptRun: interrupt), .play(.sent)]
+    }
+
+    private mutating func stopCommand() -> [Action] {
+        let actions: [Action]
+        switch state {
+        case .capturing:
+            actions = [.abortRun]
+        case .thinking, .followUp:
+            actions = [.cancelTimers, .abortRun]
+        case .speaking:
+            actions = [.stopPlayback, .abortRun]
+        case .off, .armed, .paused:
+            return []
+        }
+        runInProgress = false
+        return move(to: .armed, actions)
+    }
+
+    private mutating func timeout(_ timer: Timer) -> [Action] {
+        switch (state, timer) {
+        case (.thinking, .stillWorking):
+            return [.play(.stillWorking)]
+        case (.thinking(unsent: nil), .giveUp):
+            // The run isn't aborted: its reply still lands in the chat.
+            return move(to: .armed, [.cancelTimers, .play(.armed)])
+        case (.thinking, .giveUp):
+            return move(to: .armed, [.cancelTimers, .play(.error)])
+        case (.followUp, .followUp):
+            return move(to: .armed, [])
+        default:
+            return []
+        }
+    }
+
+    private mutating func pause(_ reason: PauseReasons) -> [Action] {
+        switch state {
+        case .off:
+            return []
+        case let .paused(reasons):
+            return move(to: .paused(reasons.union(reason)), [])
+        case .armed, .capturing, .thinking, .speaking, .followUp:
+            return move(to: .paused(reason), [.cancelTimers, .stopPlayback, .pauseListening])
+        }
+    }
+
+    private mutating func resume(_ reason: PauseReasons, cue: Cue) -> [Action] {
+        guard case let .paused(reasons) = state, reasons.contains(reason) else { return [] }
+        let remaining = reasons.subtracting(reason)
+        guard remaining.isEmpty else {
+            return move(to: .paused(remaining), [])
+        }
+        return move(to: .armed, [.resumeListening, .play(cue)])
+    }
+}

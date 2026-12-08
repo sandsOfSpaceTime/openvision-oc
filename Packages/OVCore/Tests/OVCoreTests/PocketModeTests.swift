@@ -1,0 +1,357 @@
+// OpenVision OC - PocketModeTests.swift
+// The Pocket-mode state machine (docs/fork/PLAN.md sections 7 and 12; docs/fork/DECISIONS.md 56):
+// a table of every state and event pair that does something, and a check that every other pair
+// changes nothing; then the connection and run flags, and whole sequences: a reply, a request
+// captured offline, a run that outlasts Thinking, a phone call, glasses taken off.
+
+@testable import OVCore
+import Testing
+
+struct PocketModeTests {
+    typealias State = PocketMode.State
+    typealias Event = PocketMode.Event
+    typealias Action = PocketMode.Action
+
+    static let question = "What's on today?"
+    static let error = "Model unavailable"
+
+    static let states: [State] = [
+        .off, .armed, .capturing, .thinking(unsent: nil), .thinking(unsent: question), .speaking, .followUp,
+        .paused(.interruption), .paused(.glassesOff), .paused([.interruption, .glassesOff])
+    ]
+
+    static let events: [Event] = [
+        .start, .stop, .wake, .speechStarted, .speechEnded(request: question), .speechEnded(request: "  "),
+        .speechEnded(request: "Stop."), .stopCommand, .firstSentence, .replyEnded, .replyFailed(message: error),
+        .bargeIn, .interruptionBegan, .interruptionEnded, .microphoneRefused, .glassesOff, .glassesOn,
+        .connectionLost, .connectionRestored, .timeout(.stillWorking), .timeout(.giveUp), .timeout(.followUp)
+    ]
+
+    struct Row: Sendable, CustomTestStringConvertible {
+        let from: State
+        let event: Event
+        let next: State
+        let actions: [Action]
+        var connected = true
+        var running = false
+
+        var testDescription: String {
+            "\(from) + \(event)\(connected ? "" : ", offline")\(running ? ", run going" : "")"
+        }
+    }
+
+    static let pause: [Action] = [.cancelTimers, .stopPlayback, .pauseListening]
+    static let toOff: [Action] = [.cancelTimers, .stopPlayback, .stopListening]
+    static let refused: [Action] = [.stopListening, .play(.stopped), .postResumeNotification, .logMicrophoneRefused]
+    static let thinkingTimers: [Action] = [
+        .startTimer(.stillWorking, .seconds(30)), .startTimer(.giveUp, .seconds(120))
+    ]
+
+    /// Every pair that changes something, with the default flags (connected, no run going), and a
+    /// few with other flags. Pairs not here must change nothing.
+    static let rows: [Row] = [
+        Row(from: .off, event: .start, next: .armed, actions: [.startListening, .play(.armed)]),
+
+        Row(from: .armed, event: .stop, next: .off, actions: toOff),
+        Row(from: .armed, event: .wake, next: .capturing, actions: [.play(.capturing)]),
+        Row(from: .armed, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
+        Row(from: .armed, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .armed, event: .microphoneRefused, next: .off, actions: refused),
+
+        Row(from: .capturing, event: .stop, next: .off, actions: toOff),
+        Row(
+            from: .capturing, event: .speechEnded(request: question), next: .thinking(unsent: nil),
+            actions: [.send(request: question, interruptRun: false), .play(.sent)] + thinkingTimers
+        ),
+        Row(
+            from: .capturing, event: .speechEnded(request: question), next: .thinking(unsent: nil),
+            actions: [.send(request: question, interruptRun: true), .play(.sent)] + thinkingTimers,
+            running: true
+        ),
+        Row(
+            from: .capturing, event: .speechEnded(request: question), next: .thinking(unsent: question),
+            actions: thinkingTimers, connected: false
+        ),
+        Row(from: .capturing, event: .speechEnded(request: "  "), next: .armed, actions: []),
+        Row(from: .capturing, event: .speechEnded(request: "Stop."), next: .armed, actions: [.abortRun]),
+        Row(from: .capturing, event: .stopCommand, next: .armed, actions: [.abortRun]),
+        Row(from: .capturing, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
+        Row(from: .capturing, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+
+        Row(from: .thinking(unsent: nil), event: .stop, next: .off, actions: toOff),
+        Row(from: .thinking(unsent: nil), event: .wake, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
+        Row(from: .thinking(unsent: nil), event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
+        Row(from: .thinking(unsent: nil), event: .firstSentence, next: .speaking, actions: [.cancelTimers]),
+        Row(
+            from: .thinking(unsent: nil), event: .replyEnded, next: .followUp,
+            actions: [.cancelTimers, .startTimer(.followUp, .seconds(6))]
+        ),
+        Row(
+            from: .thinking(unsent: nil), event: .replyFailed(message: error), next: .armed,
+            actions: [.cancelTimers, .play(.error), .speakError(error)]
+        ),
+        Row(from: .thinking(unsent: nil), event: .interruptionBegan, next: .paused(.interruption), actions: pause),
+        Row(from: .thinking(unsent: nil), event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(
+            from: .thinking(unsent: nil), event: .timeout(.stillWorking), next: .thinking(unsent: nil),
+            actions: [.play(.stillWorking)]
+        ),
+        Row(from: .thinking(unsent: nil), event: .timeout(.giveUp), next: .armed,
+            actions: [.cancelTimers, .play(.armed)]),
+
+        Row(from: .thinking(unsent: question), event: .stop, next: .off, actions: toOff),
+        Row(
+            from: .thinking(unsent: question), event: .wake, next: .capturing,
+            actions: [.cancelTimers, .play(.capturing)]
+        ),
+        Row(from: .thinking(unsent: question), event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
+        Row(from: .thinking(unsent: question), event: .interruptionBegan, next: .paused(.interruption), actions: pause),
+        Row(from: .thinking(unsent: question), event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(
+            from: .thinking(unsent: question), event: .connectionRestored, next: .thinking(unsent: nil),
+            actions: [.send(request: question, interruptRun: false), .play(.sent)]
+        ),
+        Row(
+            from: .thinking(unsent: question), event: .timeout(.stillWorking), next: .thinking(unsent: question),
+            actions: [.play(.stillWorking)]
+        ),
+        Row(from: .thinking(unsent: question), event: .timeout(.giveUp), next: .armed,
+            actions: [.cancelTimers, .play(.error)]),
+
+        Row(from: .speaking, event: .stop, next: .off, actions: toOff),
+        Row(from: .speaking, event: .wake, next: .capturing, actions: [.stopPlayback, .abortRun, .play(.capturing)]),
+        Row(from: .speaking, event: .bargeIn, next: .capturing, actions: [.stopPlayback, .abortRun, .play(.capturing)]),
+        Row(from: .speaking, event: .stopCommand, next: .armed, actions: [.stopPlayback, .abortRun]),
+        Row(from: .speaking, event: .replyEnded, next: .followUp, actions: [.startTimer(.followUp, .seconds(6))]),
+        Row(
+            from: .speaking, event: .replyFailed(message: error), next: .armed,
+            actions: [.play(.error), .speakError(error)]
+        ),
+        Row(from: .speaking, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
+        Row(from: .speaking, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+
+        Row(from: .followUp, event: .stop, next: .off, actions: toOff),
+        Row(from: .followUp, event: .wake, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
+        Row(from: .followUp, event: .speechStarted, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
+        Row(from: .followUp, event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
+        Row(from: .followUp, event: .timeout(.followUp), next: .armed, actions: []),
+        Row(from: .followUp, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
+        Row(from: .followUp, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+
+        Row(from: .paused(.interruption), event: .stop, next: .off, actions: toOff),
+        Row(
+            from: .paused(.interruption), event: .interruptionEnded, next: .armed,
+            actions: [.resumeListening, .play(.listeningAgain)]
+        ),
+        Row(from: .paused(.interruption), event: .glassesOff, next: .paused([.interruption, .glassesOff]), actions: []),
+        Row(from: .paused(.interruption), event: .microphoneRefused, next: .off, actions: refused),
+
+        Row(from: .paused(.glassesOff), event: .stop, next: .off, actions: toOff),
+        Row(from: .paused(.glassesOff), event: .glassesOn, next: .armed, actions: [.resumeListening, .play(.armed)]),
+        Row(from: .paused(.glassesOff), event: .interruptionBegan, next: .paused([.interruption, .glassesOff]),
+            actions: []),
+        Row(from: .paused(.glassesOff), event: .microphoneRefused, next: .off, actions: refused),
+
+        Row(from: .paused([.interruption, .glassesOff]), event: .stop, next: .off, actions: toOff),
+        Row(from: .paused([.interruption, .glassesOff]), event: .interruptionEnded, next: .paused(.glassesOff),
+            actions: []),
+        Row(from: .paused([.interruption, .glassesOff]), event: .glassesOn, next: .paused(.interruption), actions: []),
+        Row(from: .paused([.interruption, .glassesOff]), event: .microphoneRefused, next: .off, actions: refused)
+    ]
+
+    /// Ends speech with `request` and returns the first action it asks for: the send, if any.
+    private static func send(_ mode: inout PocketMode, _ request: String) -> Action? {
+        mode.handle(.speechEnded(request: request)).first
+    }
+
+    private static func machine(_ state: State, connected: Bool = true, running: Bool = false) -> PocketMode {
+        PocketMode(state: state, isConnected: connected, runInProgress: running)
+    }
+
+    @Test("Each listed state and event pair gives its state and actions", arguments: rows)
+    func transition(row: Row) {
+        var mode = Self.machine(row.from, connected: row.connected, running: row.running)
+        let actions = mode.handle(row.event)
+        #expect(mode.state == row.next)
+        #expect(actions == row.actions)
+    }
+
+    @Test("Every pair not in the table changes nothing", arguments: states)
+    func unlistedPairsDoNothing(state: State) {
+        for event in Self.events {
+            let listed = Self.rows.contains { $0.from == state && $0.event == event && $0.connected && !$0.running }
+            guard !listed else { continue }
+            var mode = Self.machine(state)
+            let actions = mode.handle(event)
+            #expect(mode.state == state, "\(state) + \(event)")
+            #expect(actions.isEmpty, "\(state) + \(event)")
+        }
+    }
+
+    @Test("The table names only sample states and events")
+    func tableUsesSamples() {
+        for row in Self.rows {
+            #expect(Self.states.contains(row.from), "\(row.testDescription)")
+            #expect(Self.events.contains(row.event), "\(row.testDescription)")
+        }
+    }
+
+    @Test("A lost or restored connection sets the flag in every state, and nothing stops")
+    func connectionFlag() {
+        for state in Self.states {
+            var mode = Self.machine(state)
+            #expect(mode.handle(.connectionLost).isEmpty)
+            #expect(mode.state == state)
+            #expect(!mode.isConnected)
+            _ = mode.handle(.connectionRestored)
+            #expect(mode.isConnected)
+        }
+    }
+
+    @Test("A run's end clears the run flag in every state; a barge-in or stop command aborts it")
+    func runFlag() {
+        for state in Self.states {
+            for event in [Event.replyEnded, .replyFailed(message: nil)] {
+                var mode = Self.machine(state, running: true)
+                _ = mode.handle(event)
+                #expect(!mode.runInProgress, "\(state) + \(event)")
+            }
+        }
+        for (state, event) in [(State.speaking, Event.bargeIn), (.speaking, .wake), (.capturing, .stopCommand)] {
+            var mode = Self.machine(state, running: true)
+            _ = mode.handle(event)
+            #expect(!mode.runInProgress, "\(state) + \(event)")
+        }
+        for state in [State.armed, .capturing, .thinking(unsent: nil), .speaking, .followUp] {
+            var mode = Self.machine(state, running: true)
+            _ = mode.handle(.interruptionBegan)
+            #expect(mode.runInProgress, "a phone call in \(state) keeps the run")
+        }
+    }
+}
+
+// MARK: Sequences
+
+extension PocketModeTests {
+    @Test("A question, its reply, and the follow-up window closing")
+    func reply() {
+        var mode = PocketMode(isConnected: true)
+        #expect(mode.handle(.start) == [.startListening, .play(.armed)])
+        #expect(mode.handle(.wake) == [.play(.capturing)])
+        #expect(Self.send(&mode, " \(Self.question) ") == .send(request: Self.question, interruptRun: false))
+        #expect(mode.runInProgress)
+        #expect(mode.handle(.firstSentence) == [.cancelTimers])
+        #expect(mode.state == .speaking)
+        #expect(mode.handle(.replyEnded) == [.startTimer(.followUp, .seconds(6))])
+        #expect(!mode.runInProgress)
+        #expect(mode.handle(.timeout(.stillWorking)).isEmpty)
+        #expect(mode.handle(.timeout(.followUp)).isEmpty)
+        #expect(mode.state == .armed)
+    }
+
+    @Test("A request captured offline waits in Thinking and is sent when the connection returns")
+    func offlineCapture() {
+        var mode = PocketMode(isConnected: false)
+        _ = mode.handle(.start)
+        _ = mode.handle(.wake)
+        #expect(mode.handle(.speechEnded(request: Self.question)) == Self.thinkingTimers)
+        #expect(mode.state == .thinking(unsent: Self.question))
+        #expect(!mode.runInProgress)
+        #expect(mode.handle(.firstSentence).isEmpty)
+        #expect(mode.handle(.connectionRestored) == [.send(request: Self.question, interruptRun: false), .play(.sent)])
+        #expect(mode.state == .thinking(unsent: nil))
+        #expect(mode.runInProgress)
+        #expect(mode.handle(.firstSentence) == [.cancelTimers])
+    }
+
+    @Test("A slow run: still working at 30 s, then Armed at 2 min without an abort; the next request interrupts it")
+    func slowRun() {
+        var mode = PocketMode(isConnected: true)
+        _ = mode.handle(.start)
+        _ = mode.handle(.wake)
+        _ = mode.handle(.speechEnded(request: "Research the cheapest flights to Pune"))
+        #expect(mode.handle(.timeout(.stillWorking)) == [.play(.stillWorking)])
+        #expect(mode.state == .thinking(unsent: nil))
+        let giveUp = mode.handle(.timeout(.giveUp))
+        #expect(giveUp == [.cancelTimers, .play(.armed)])
+        #expect(!giveUp.contains(.abortRun))
+        #expect(mode.state == .armed)
+        #expect(mode.runInProgress)
+        // The late reply isn't spoken: its sentences change nothing in Armed.
+        #expect(mode.handle(.firstSentence).isEmpty)
+        _ = mode.handle(.wake)
+        #expect(Self.send(&mode, Self.question) == .send(request: Self.question, interruptRun: true))
+        // That run ends; the late end of the first one changes nothing more.
+        _ = mode.handle(.replyEnded)
+        _ = mode.handle(.timeout(.followUp))
+        #expect(mode.handle(.replyEnded).isEmpty)
+        _ = mode.handle(.wake)
+        #expect(Self.send(&mode, Self.question) == .send(request: Self.question, interruptRun: false))
+    }
+
+    @Test("The late end of a run Thinking gave up on clears the flag, so the next request doesn't interrupt")
+    func lateEndInArmed() {
+        var mode = Self.machine(.thinking(unsent: nil), running: true)
+        _ = mode.handle(.timeout(.giveUp))
+        #expect(mode.handle(.replyEnded).isEmpty)
+        #expect(mode.state == .armed)
+        #expect(!mode.runInProgress)
+        _ = mode.handle(.wake)
+        #expect(Self.send(&mode, Self.question) == .send(request: Self.question, interruptRun: false))
+    }
+
+    @Test("Waking during Thinking steers the run instead of aborting it")
+    func wakeWhileThinking() {
+        var mode = Self.machine(.thinking(unsent: nil), running: true)
+        #expect(mode.handle(.wake) == [.cancelTimers, .play(.capturing)])
+        #expect(mode.runInProgress)
+        #expect(Self.send(&mode, "Make it shorter") == .send(request: "Make it shorter", interruptRun: true))
+    }
+
+    @Test("Settings set the timers' durations")
+    func settings() {
+        let settings = PocketMode.Settings(
+            stillWorkingAfter: .seconds(45),
+            giveUpAfter: .seconds(300),
+            followUpWindow: .seconds(8)
+        )
+        var mode = PocketMode(settings: settings, isConnected: true)
+        _ = mode.handle(.start)
+        _ = mode.handle(.wake)
+        let sent = mode.handle(.speechEnded(request: Self.question))
+        #expect(sent.contains(.startTimer(.stillWorking, .seconds(45))))
+        #expect(sent.contains(.startTimer(.giveUp, .seconds(300))))
+        #expect(mode.handle(.replyEnded) == [.cancelTimers, .startTimer(.followUp, .seconds(8))])
+        #expect(PocketMode.Settings() == PocketMode.Settings(
+            stillWorkingAfter: .seconds(30), giveUpAfter: .seconds(120), followUpWindow: .seconds(6)
+        ))
+    }
+
+    @Test("A phone call mid-reply, then the glasses off before it ends: listening resumes only when both are over")
+    func callThenGlassesOff() {
+        var mode = Self.machine(.speaking, running: true)
+        #expect(mode.handle(.interruptionBegan) == Self.pause)
+        #expect(mode.handle(.glassesOff).isEmpty)
+        #expect(mode.handle(.interruptionEnded).isEmpty)
+        #expect(mode.state == .paused(.glassesOff))
+        #expect(mode.handle(.glassesOn) == [.resumeListening, .play(.armed)])
+        #expect(mode.state == .armed)
+    }
+
+    @Test("The microphone refused after a call: off, then re-armed when the app is back on screen")
+    func microphoneRefused() {
+        var mode = Self.machine(.paused(.interruption))
+        #expect(mode.handle(.interruptionEnded) == [.resumeListening, .play(.listeningAgain)])
+        #expect(mode.handle(.microphoneRefused) == Self.refused)
+        #expect(mode.state == .off)
+        #expect(mode.handle(.start) == [.startListening, .play(.armed)])
+    }
+
+    @Test("A stop word heard while armed, without the wake phrase, does nothing")
+    func stopWordWhileArmed() {
+        var mode = Self.machine(.armed, running: true)
+        #expect(mode.handle(.stopCommand).isEmpty)
+        #expect(mode.state == .armed)
+        #expect(mode.runInProgress)
+    }
+}
