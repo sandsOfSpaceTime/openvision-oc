@@ -111,6 +111,7 @@ The commands below use `$OC` for your OpenClaw container's name. Set it once in 
 | Token auth on the gateway | Used once, for pairing | `docker exec "$OC" openclaw config get gateway.auth.mode` prints `token` |
 | Gateway port published on loopback only | Tailscale Serve on the host proxies to it; nothing else should reach it | `p=$(docker port "$OC" 18789 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| (echo "$p" \| grep -q '^127.0.0.1:' && echo "loopback only" \|\| echo "all interfaces")` |
 | A Tailscale Serve HTTPS route to the gateway, e.g. port 18443 | Gives the phone a `wss://` URL inside your tailnet | `tailscale serve status --json \| grep -q '"18443"' && echo "route present" \|\| echo "no route"` |
+| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway closes every connection that comes through Serve (decision 49) | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
 | A vision model for images (`agents.defaults.imageModel`) | Photos from the glasses need a model that can see | `docker exec "$OC" openclaw config get agents.defaults.imageModel` is not empty |
 | The ops dashboard MCP server connected | Dashboard voice commands go through OpenClaw's existing tools | `docker exec "$OC" openclaw mcp status` lists it as healthy |
 
@@ -294,8 +295,8 @@ v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>
 
 **First pairing (one time)**
 
-1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only.
-2. The gateway answers `PAIRING_REQUIRED` with a request id, and the app shows it on a waiting screen. While that screen is open in the foreground, the app tries again every few seconds; a repeat connect from the same device keeps the same request and restarts its 5-minute expiry. If the request id changes, the earlier request expired or was rejected: the screen stops trying and says a new request is waiting.
+1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only. Serve's address must be in `gateway.trustedProxies` (section 3), or the gateway closes the connection.
+2. The gateway answers `PAIRING_REQUIRED` with a request id, and the app shows it on a waiting screen. While that screen is open in the foreground, the app tries again every few seconds; a repeat connect from the same device keeps the same request and restarts its 5-minute expiry. If the request id changes, the earlier request expired or was rejected: the screen stops trying and says a new request is waiting. Waiting connects don't count toward the gateway's lockout for failed logins (decision 50).
 3. On the VPS, approve that exact request: `docker exec "$OC" openclaw devices list`, then `docker exec "$OC" openclaw devices approve <requestId>`.
 4. The app reconnects, stores the device token in the Keychain and wipes the shared token from memory. From then on it connects with only the device token, in `auth.deviceToken`.
 5. To cut access later: `docker exec "$OC" openclaw devices revoke --device <deviceId> --role operator`, or `docker exec "$OC" openclaw devices remove <deviceId>`.
@@ -373,12 +374,14 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 - Use upstream's Silero voice-activity detector (FluidAudio) to detect when you stop talking, with a grace period of about 0.7 s. Expose it in settings, because the 8 kHz route changes the timing.
 - Barge-in: while a reply plays, the recognizer keeps running. The wake phrase, or speech that lasts longer than about 600 ms, stops playback, calls `chat.abort` and starts Capturing.
+- Stop commands: a request that is only one of OpenClaw's stop words ("stop", "exit", "please stop" and others, ported from its code at `.openclaw-version`) is a command, not a question. It aborts the active run with `chat.abort` and sends nothing (decision 51).
 
 **Speaking the reply**
 
 - Default voice: Apple's speech synthesis with an enhanced `en-IN` voice, which starts speaking almost at once. Download the enhanced voice in iOS settings first.
 - Option: on-device Kokoro (already in upstream). Measure its start-up delay on the iPhone 14 before making it the default.
 - Speak each finished sentence as it streams in, using upstream's sentence chunker. Skip code blocks and URLs; summarise lists as "three items: ...".
+- Track what has already been spoken. Just before every `final`, the gateway clears the live text with an empty `replace` (decision 46): that isn't new text, and the final continues from what was spoken. If a text no longer starts with what was spoken, speak nothing more of that reply. Never speak the gateway's abort notice, "⚙️ Agent was aborted.", which ends a run stopped by a stop word (decision 51).
 - Earcons for armed, captured, sent, error and pairing needed, so you know the state without looking.
 
 **Background and lock screen**
@@ -600,8 +603,8 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 - **Encoding traps.** The device id hashes the raw 32-byte public key, not its DER form; base64url has no padding; platform and device family are lowercased in the payload only.
 - **Chat-stream handling.** The first frame's snapshot plus its delta isn't doubled; `replace: true` replaces; `final`, `aborted` and `error` end the run; events for another session or an older run are ignored; deltas after `final` are dropped. Use frames recorded by the contract test (with their text replaced) as fixtures.
 - **Gateway client.** On a scripted transport and a test clock, so nothing sleeps: no challenge within 30 s, a tick timeout leading to close code 4000 and a reconnect, `chat.history` returning an `inFlightRun` that is adopted, the device token stored on `hello-ok`, and each connect error's action from section 6.
-- **Sentence splitting for speech.** Abbreviations ("e.g.", "Dr."), decimals ("4.5 hours"), times ("9.30"), rupee amounts ("₹8,700") and list items must not split mid-sentence.
-- **Wake-phrase matching.** Normalisation, a phrase split across partial results, a partial result the recognizer later revises, words after the phrase kept, and the 2-second cooldown.
+- **Sentence splitting for speech.** Abbreviations ("e.g.", "Dr."), decimals ("4.5 hours"), times ("9.30"), rupee amounts ("₹8,700") and list items must not split mid-sentence. Fed the reply's whole text each time it changes, the splitter never speaks anything twice: not after the empty `replace` before every `final`, and never the abort notice.
+- **Wake-phrase matching.** Normalisation, a phrase split across partial results, a partial result the recognizer later revises, words after the phrase kept, and the 2-second cooldown. A request that is only a stop word becomes a stop command.
 - **Pocket-mode state machine.** A table-driven test of every state and event pair in section 7, including a phone call, glasses taken off and a lost connection in each state.
 - **Backoff.** 1 s doubling to 30 s with jitter, from a seeded random generator so the test is repeatable, reset after each `hello-ok`, and a server's `retryAfterMs` as a floor, even above 30 s.
 - **Error mapping and retries.** Each gateway error code leads to retry, wait, pair again or stop (section 6's table); a retry after a lost acknowledgement reuses its `idempotencyKey`; a new utterance gets a new one.
@@ -615,9 +618,9 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 **Layer 3: gateway contract test**
 
 - A small Swift command-line probe, `Tools/gateway-probe`, drives `OVCore`'s `GatewayClient`: the same connection code the app runs. It runs on a Linux runner, because GitHub's Mac runners are often short of capacity and OpenClaw itself runs on Linux. It uses the app's `URLSessionWebSocketTask` transport where that works on Linux, otherwise a swift-nio one; the simulator and device tests then cover the app's transport.
-- CI installs OpenClaw at the version in one file, `.openclaw-version` (for example `npm install -g openclaw@2026.11.3 --allow-scripts=openclaw`, Node 24), and starts a throwaway gateway on loopback with token auth (`openclaw gateway run --dev --allow-unconfigured --bind loopback --auth token`; confirm the flags with `--help` at the pinned version).
+- CI installs OpenClaw at the version in one file, `.openclaw-version` (`npm install -g openclaw@2026.11.3 --allow-scripts=openclaw --before=<its publish time>`, Node 24, so its unpinned dependencies resolve as they were at its release). It starts a throwaway gateway on loopback with token auth, from its own config rather than `--dev`, which deletes the main agent the session key needs, and with automatic approval of local devices turned off.
 - A fake OpenAI-compatible model (a short script that streams a canned answer) is registered as a custom provider, so a real streamed reply flows with no API key and no cost.
-- The probe connects with the shared token and gets `PAIRING_REQUIRED`; a second try before approval gets the same request id. CI approves that exact request id, then the probe reconnects with only its device token, sends a turn, checks the deltas and `final`, drops the socket mid-reply, reconnects and adopts the in-flight run. A wrong shared token must stop it. Last, CI revokes the device and the probe checks that it stops without retrying.
+- The probe connects with the shared token and gets `PAIRING_REQUIRED`; a second try before approval gets the same request id. CI approves that exact request id, then the probe reconnects with only its device token, sends a turn, checks the deltas and `final`, drops the socket mid-reply, reconnects and adopts the in-flight run. A wrong shared token must stop it. A stop word sent during a reply ends the run with the gateway's abort notice, which the app never speaks. Last, CI revokes the device and the probe checks that it stops without retrying.
 - The frames this run records, from the throwaway gateway only and with text, ids, tokens and timestamps replaced, are the fixtures for the layer-1 reducer tests.
 - Before upgrading OpenClaw on the VPS, bump `.openclaw-version` and let CI run. You learn whether the app still works with the new gateway before your phone does.
 
@@ -671,7 +674,7 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment is pending, the sessions that need no Mac run first (2.1, done; 2.2; then 3.1), and 1.2 and 1.3 follow once the account is active.
+Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment is pending, the sessions that need no Mac run first (2.1 and 2.2, done; then 3.1), and 1.2 and 1.3 follow once the account is active.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
@@ -862,6 +865,7 @@ open a PR.
 
 - Goal: the connection logic as tested `OVCore` code, proven against a real OpenClaw gateway on a Linux runner before any of it reaches the phone.
 - Done when: the `OVCore` tests and the contract-test job are green, with no macOS job: pairing, a streamed reply, reconnecting into the in-flight run, and refusal after revoke.
+- Status: done in PR #4, merged on 6 December 2026; the app's connection code then built with Apple's tools on `main`. A fix to the test tool's WebSocket handshake followed in the next PR (decision 52). Decisions 41 to 52 record where it differs from the prompt below.
 
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 6, 11 and 12 (layers 1 and 3)
@@ -960,28 +964,40 @@ steps for the phone and the VPS commands, each printing only what I need.
 
 **Session 3.1 · Voice logic in `OVCore`**
 
-- Goal: the wake phrase, the state machine and sentence splitting, as pure tested code.
-- Done when: the table-driven tests pass on Linux and macOS.
+- Goal: the wake phrase, stop commands, the state machine and sentence splitting, as pure tested code.
+- Done when: the table-driven tests pass on Linux and macOS, and the contract test's stop-word step passes.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 7 and 12 (layer 1). On a
-branch named s3.1-voice-core, in Packages/OVCore only:
+Read CLAUDE.md, docs/fork/PLAN.md sections 6, 7 and 12 (layer 1), and
+docs/fork/DECISIONS.md rows 46 and 51. On a branch named s3.1-voice-core,
+in Packages/OVCore, plus one contract-test step:
 
 1. A wake-phrase matcher over partial and revised transcripts:
    normalisation, a configurable phrase (default "hey jarvis"), words after
    the phrase kept as the start of the request, a 2-second cooldown, and hit
    and miss counters.
-2. Section 7's Pocket-mode state machine as a pure type: states, events
-   (wake, speech end, first sentence, reply end, barge-in, interruption
-   began and ended, microphone refused after an interruption, glasses off
-   and on, connection lost and restored,
-   timeout) and the actions each transition asks for.
-3. A streaming sentence splitter for speech that handles section 12's cases
-   and skips code blocks and URLs.
-4. Table-driven tests for all three.
+2. Stop commands: a request that is only a stop word becomes a stop command,
+   not a message. Port OpenClaw's stop-word list, its normalisation and its
+   abort notice text from the tag in .openclaw-version.
+3. Section 7's Pocket-mode state machine as a pure type: states, events
+   (wake, speech end, stop command, first sentence, reply end, barge-in,
+   interruption began and ended, microphone refused after an interruption,
+   glasses off and on, connection lost and restored, timeout) and the
+   actions each transition asks for. A stop command aborts the active run
+   and sends nothing.
+4. A streaming sentence splitter for speech, fed the reply's whole text each
+   time it changes. It handles section 12's cases, skips code blocks and
+   URLs, and remembers what it has already handed to the speaker: the empty
+   replace before every final (decision 46) isn't new text, the final
+   continues from what was spoken, a text that no longer starts with it adds
+   nothing, and the abort notice (decision 51) is never spoken.
+5. Table-driven tests for all of these.
+6. A contract-test step: a message that is only a stop word, sent during a
+   reply, ends the run with exactly the notice the splitter suppresses, so
+   an OpenClaw upgrade that changes it fails CI.
 
-No app code in this session. Run swift test, push, watch CI until green,
-open a PR.
+No app code in this session. Run swift test, push, watch the Linux checks
+and the contract job until green, and open a PR.
 ```
 
 **Session 3.2 · Voice in the app, phone in hand**
