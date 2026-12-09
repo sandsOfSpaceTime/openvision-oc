@@ -98,7 +98,7 @@ Apple says [enrollment in India is only available through the Apple Developer ap
 **Software on the ThinkPad**
 
 - Git, Node.js (for a one-off test-vector script in session 2.1), Claude Code and the GitHub CLI (`gh`).
-- OpenSSL, from Git for Windows or WSL. Only needed if CI falls back to manual signing (section 4).
+- OpenSSL, from Git for Windows or WSL, to make the development certificate CI signs with, and the distribution certificate if CI falls back to manual signing (section 4, `docs/fork/SIGNING.md`).
 - Docker Desktop, so Claude Code can run the fork's platform-neutral tests locally in the official Swift image.
 
 **OpenClaw on the VPS**
@@ -122,6 +122,7 @@ If the container's port isn't 18789, read it first with `openclaw config get gat
 | Secret | Lives in | Never in |
 | --- | --- | --- |
 | App Store Connect API key (`.p8`, key id, issuer id) | GitHub Actions secrets | The repo |
+| Development certificate `.p12` and its password, which CI signs archives with | GitHub Actions secrets; the key and password also in your password manager, for renewing | The repo, chat logs |
 | Distribution certificate `.p12` and its password (fallback signing only) | GitHub Actions secrets | The repo, chat logs |
 | Meta app id and client token | GitHub Actions secrets, written into `Config.xcconfig` at build time | The repo |
 | OpenClaw shared gateway token | Your password manager; typed into the app once while pairing | The app's storage, the repo |
@@ -156,15 +157,15 @@ Claude Code writes the code on your ThinkPad, GitHub's macOS runners compile, te
 
 **Signing without a Mac**
 
-1. **First try cloud signing.** `xcodebuild archive` and `-exportArchive` with `-allowProvisioningUpdates` and the App Store Connect API key (`-authenticationKeyPath`, `-authenticationKeyID`, `-authenticationKeyIssuerID`). Apple signs with a cloud-managed distribution certificate. This needs the key's Admin role.
+1. **First try cloud signing.** `xcodebuild archive` and `-exportArchive` with `-allowProvisioningUpdates` and the App Store Connect API key (`-authenticationKeyPath`, `-authenticationKeyID`, `-authenticationKeyIssuerID`). Apple signs with a cloud-managed distribution certificate. This needs the key's Admin role. Archiving also needs a development identity: CI imports one Apple Development certificate of yours from the secrets, because a runner without one makes Xcode create a new certificate on every run (decision 59, `docs/fork/SIGNING.md`).
 2. **Fallback: manual signing.** Make a private key and certificate request with OpenSSL on the ThinkPad, upload it on developer.apple.com, download the Apple Distribution certificate and bundle both into a `.p12`. Create an App Store provisioning profile on the web. CI imports them into a temporary keychain for each run and deletes it afterwards.
-3. **Upload.** `xcrun altool --upload-app` with the API key, or fastlane's `upload_to_testflight`. Session 1.2 picks whichever works on Xcode 26.6.
+3. **Upload.** `xcrun altool --upload-app` with the API key; success is "UPLOAD SUCCEEDED" in its output, since its exit status can't be trusted. Only if altool itself fails, `xcrun altool --upload-package`. An ITMS error is App Store Connect refusing the build, which another tool can't change. No fastlane (decision 64).
 
 **Keeping CI fast and cheap**
 
 - Cache Swift packages and DerivedData by the hash of `project.yml` and `Package.resolved`. The MLX, Kokoro and Meta toolkit checkouts are the slow part of a cold build.
 - Install Apple's Metal toolchain on the runner if it is missing (`xcodebuild -downloadComponent MetalToolchain`): the on-device model code compiles Metal shaders.
-- Pull requests build and test only; TestFlight uploads run on `main` or by hand. Set the build number from the run number so every upload is unique.
+- Pull requests build and test only; TestFlight uploads run on `main` or by hand. Set the build number from the run number and attempt (57.2) so every upload is unique.
 - GitHub's macOS arm64 runners are often short of capacity, so a macOS job can queue for a long time or be cancelled. The macOS job runs only when a change can affect the app (`.github/scripts/needs_macos.sh` decides), and everything that can run on Linux does: the `OVCore` tests and the gateway contract test.
 
 **Debugging without Xcode**
@@ -636,8 +637,11 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 | --- | --- | --- |
 | Layers 1, 2 and 4 green | `core-tests.yml`, `ci.yml` | Merge |
 | Contract test green | `contract.yml`, path-filtered; `testflight.yml` waits for it | Merge and upload |
-| Built app's `Info.plist`: no `NSAllowsArbitraryLoads`; `MWDAT > Analytics > OptOut` is YES | `testflight.yml`, checked with PlistBuddy on the archive | Upload |
-| Release build doesn't link `MWDATMockDevice` | `testflight.yml` | Upload |
+| The app builds for a device in Release, as TestFlight gets it | `ci.yml` | Merge |
+| Built app's `Info.plist`: no `NSAllowsArbitraryLoads`; `MWDAT > Analytics > OptOut` is YES; `ITSAppUsesNonExemptEncryption` is NO | `testflight.yml`, `check_ipa.sh` on the exported `.ipa` | Upload |
+| Release build doesn't link `MWDATMockDevice` | `testflight.yml`, on the exported `.ipa` | Upload |
+| The signature verifies and carries every entitlement in `OpenVision.entitlements`, and the archive was signed by the imported certificate | `testflight.yml`, on the archive and the exported `.ipa` | Upload |
+| `PrivacyInfo.xcprivacy` declares every required-reason API the app's binary uses | `testflight.yml`, on the exported `.ipa` | Upload |
 | No secrets in the repo (gitleaks) | Every push | Merge |
 | Every package in `project.yml` pinned with `exactVersion` or `revision`, and `Package.resolved` committed | `ci.yml` | Merge |
 | No `print(` and no force unwraps in `OpenVision/OC` and `OVCore` (SwiftLint, scoped to those folders) | `ci.yml` | Merge |
@@ -766,7 +770,9 @@ explains each change and anything you did differently from the plan.
     4. In App Store Connect → Apps, create the app record: "OpenVision OC" (add a suffix if the name is taken; the name on the home screen stays the same), your bundle id, any SKU. Accept any agreement App Store Connect asks for first, because uploads fail until you do.
     5. In Users and Access → Integrations → App Store Connect API, request access if asked (the Account Holder does this once), then generate a Team key with the Admin role, which cloud signing requires. Download its `.p8`, which can be downloaded only once, to a folder outside the repo, and note the Key ID and the Issuer ID.
     6. Note your Team ID (developer.apple.com → Account → Membership details). Install TestFlight on the iPhone, and in the app's TestFlight tab create an internal group with automatic distribution and add yourself.
-    7. Run the commands the session gives you for the "testflight" environment and its secrets.
+    7. Make the Apple Development certificate CI signs with, in Git Bash, as `docs/fork/SIGNING.md` part A says.
+    8. Run the commands the session gives you for the "testflight" environment and its secrets.
+    9. In GitHub → Settings → Notifications → Actions, turn on email for failed workflows, so the monthly certificate check reaches you.
 - Done when: the build appears in TestFlight and installs on the iPhone, and D1 passes.
 
 ```
@@ -1344,7 +1350,7 @@ Everything this plan relies on, grouped by where it comes from. Claude Code shou
 **Build, CI and network**
 
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen), [swift-crypto](https://github.com/apple/swift-crypto), [SwiftLint](https://github.com/realm/SwiftLint), [gitleaks](https://github.com/gitleaks/gitleaks).
-- [fastlane `upload_to_testflight`](https://docs.fastlane.tools/actions/upload_to_testflight/), the upload fallback.
+- [altool](https://help.apple.com/asc/appsaltool/en.lproj/static.html), which uploads the builds (decision 64).
 - GitHub: [Actions billing](https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions), [environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 - [Tailscale Serve](https://tailscale.com/kb/1312/serve).
 
