@@ -1,0 +1,176 @@
+name: TestFlight
+
+# OpenVision OC: archives, signs, checks and uploads the app to TestFlight, so merging to main puts
+# a build on the phone with no Mac (docs/fork/PLAN.md sections 4 and 12; decisions 58 to 66). It
+# runs on each push to main that can change the app, by hand, and on the 1st of every month, so
+# there is always a build younger than TestFlight's 90 days. The upload waits for the gateway
+# contract test (decision 42).
+#
+# The secrets live in the "testflight" environment, which only main can use; docs/fork/SIGNING.md
+# says how to create it. Each step gets only the secrets it needs, nothing prints them, and the last
+# step deletes the key, the keychain, the config files and the build, even after a failure. No
+# artifact is uploaded: the .ipa holds the Meta client token. Every action is pinned to a full
+# commit SHA.
+
+on:
+  push:
+    branches: [main]
+    # A push that changes only these can't change the app. contract.yml runs for the last two.
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '**.markdown'
+      - 'Tools/gateway-probe/**'
+      - '.openclaw-version'
+  workflow_dispatch:
+    inputs:
+      signing:
+        description: Signing (cloud, or the manual fallback in docs/fork/SIGNING.md)
+        type: choice
+        options: [cloud, manual]
+        default: cloud
+  schedule:
+    # 04:23 UTC on the 1st of every month. GitHub turns a public repository's schedules off after
+    # 60 days without activity.
+    - cron: '23 4 1 * *'
+
+# One run at a time. A new run waits for the one in progress instead of cancelling it; of the runs
+# waiting, GitHub keeps the newest.
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The Xcode ci.yml pins.
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  contract:
+    name: Contract test
+    uses: ./.github/workflows/contract.yml
+
+  certificates:
+    name: Signing certificates last 30 more days
+    # The monthly run, or a run by hand, fails here when a certificate or profile expires within
+    # 30 days, so GitHub emails in time to renew it (decision 59). The build doesn't wait for it.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    environment: testflight
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the expiry dates
+        env:
+          DEV_CERT_P12_BASE64: ${{ secrets.DEV_CERT_P12_BASE64 }}
+          DEV_CERT_PASSWORD: ${{ secrets.DEV_CERT_PASSWORD }}
+          DIST_CERT_P12_BASE64: ${{ secrets.DIST_CERT_P12_BASE64 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.PROFILE_BASE64 }}
+        run: bash .github/scripts/testflight/check_certificates.sh
+
+  testflight:
+    name: Archive, sign, check and upload
+    needs: contract
+    runs-on: macos-26
+    environment: testflight
+    # One macOS job, so a run waits for one scarce runner (decision 26).
+    timeout-minutes: 120
+    env:
+      SIGNING: ${{ inputs.signing || 'cloud' }}
+      # Run 57's second attempt builds 57.2, so re-running a cancelled job can still upload
+      # (decision 60).
+      BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Short commit
+        run: echo "COMMIT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Restore Swift packages
+        # ci.yml's cache, read only: main's CI run saves it.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Prepare the Xcode project
+        uses: ./.github/actions/xcode-project
+
+      - name: Write the API key and the config files
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
+        run: bash .github/scripts/testflight/prepare.sh
+
+      - name: Install the signing identity
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DEV_CERT_P12_BASE64: ${{ secrets.DEV_CERT_P12_BASE64 }}
+          DEV_CERT_PASSWORD: ${{ secrets.DEV_CERT_PASSWORD }}
+          DIST_CERT_P12_BASE64: ${{ secrets.DIST_CERT_P12_BASE64 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.PROFILE_BASE64 }}
+        run: bash .github/scripts/testflight/keychain.sh install
+
+      - name: Archive
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash .github/scripts/testflight/xcode.sh archive
+
+      - name: Check the archive was signed by the imported certificate
+        run: bash .github/scripts/testflight/keychain.sh check-signer "$RUNNER_TEMP/testflight/OpenVision.xcarchive"
+
+      - name: Export the .ipa
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash .github/scripts/testflight/xcode.sh export
+
+      - name: Check the .ipa
+        run: bash .github/scripts/testflight/check_ipa.sh "$IPA"
+
+      - name: Upload to TestFlight
+        timeout-minutes: 30
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash .github/scripts/testflight/upload.sh "$IPA"
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "### TestFlight"
+            echo
+            echo "| Version | Build | Commit | Signing | Result |"
+            echo "| --- | --- | --- | --- | --- |"
+            echo "| ${VERSION:-not built} | $BUILD_NUMBER | ${COMMIT:-?} | $SIGNING | $RESULT |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        # Even after a failure or a cancel: nothing secret outlives the job. Each command runs
+        # whatever happened to the one before it.
+        if: always()
+        run: |
+          bash .github/scripts/testflight/keychain.sh cleanup || echo "::warning::The keychain cleanup failed."
+          rm -rf "$RUNNER_TEMP/testflight"
+          rm -f Config.xcconfig OpenVision/Config/Config.swift
+          echo "Deleted the API key, the build and the config files."
