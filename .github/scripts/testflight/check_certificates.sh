@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # OpenVision OC: fails when a signing certificate or profile in the "testflight" environment
-# expires within 30 days, or can't be read, so the monthly TestFlight run warns you in time to
-# renew it (docs/fork/SIGNING.md, "Renewing"; decision 59). It runs on Linux with OpenSSL 3, which
+# expires within 60 days, or can't be read, so the monthly TestFlight run warns you in time to
+# renew it (docs/fork/SIGNING.md, "Renewing"; decision 59). The checks are a month apart, so 60
+# days always leaves about a month's notice; with 30, a certificate with 30 days left on the 1st
+# would pass and be caught only after it expired. It runs on Linux with OpenSSL 3, which
 # reads a .p12 made as SIGNING.md says (3DES, SHA-1 MAC) without its legacy provider. It prints
 # only what it checked and the expiry dates, never a name from a certificate or profile, which
 # carry the account holder's. check_certificates_test.sh tests it.
@@ -11,7 +13,7 @@
 # CHECK_CERTIFICATES_NOW, in seconds since 1970, stands in for the clock in the tests.
 set -euo pipefail
 
-min_days=30
+min_days=60
 now=${CHECK_CERTIFICATES_NOW:-$(date -u +%s)}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

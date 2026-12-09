@@ -53,9 +53,10 @@ jobs:
     uses: ./.github/workflows/contract.yml
 
   certificates:
-    name: Signing certificates last 30 more days
+    name: Signing certificates last 60 more days
     # The monthly run, or a run by hand, fails here when a certificate or profile expires within
-    # 30 days, so GitHub emails in time to renew it (decision 59). The build doesn't wait for it.
+    # 60 days, so GitHub emails in time to renew it (decision 59). The checks are a month apart,
+    # so 60 days always leaves about a month's notice. The build doesn't wait for it.
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     environment: testflight

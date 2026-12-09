@@ -161,12 +161,14 @@ base64 -w 0 appstore.mobileprovision | gh secret set PROFILE_BASE64 --env testfl
    after a failure.
 
 The monthly run also checks every certificate and profile in the environment, and fails when one
-expires within 30 days, so GitHub emails you (GitHub → Settings → Notifications → Actions: email on
-failed workflows).
+expires within 60 days, so GitHub emails you (GitHub → Settings → Notifications → Actions: email on
+failed workflows). The checks are a month apart, so 60 days always leaves about a month's notice.
+With 30, a certificate expiring on 31 March would pass the 1 March check and next be seen on 1
+April, already expired.
 
 ## Renewing
 
-Certificates and profiles last a year. When the monthly run says one expires within 30 days:
+Certificates and profiles last a year. When the monthly run says one expires within 60 days:
 
 1. Make a new request from the same key:
    `MSYS_NO_PATHCONV=1 openssl req -new -key dev.key -out dev.csr -subj "/CN=OpenVision OC CI"`.

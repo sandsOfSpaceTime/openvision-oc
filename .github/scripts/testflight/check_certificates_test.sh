@@ -70,22 +70,26 @@ check() {
   fi
 }
 
+# The window is 60 days (decision 59). "soon" has 45 days left: inside it, though a 30-day window,
+# checked a month apart, would have let it through.
 certificate year 365
-certificate month 31
-certificate soon 20
+certificate two_months 61
+certificate soon 45
 certificate signer 365
 year=$(p12 year)
-month=$(p12 month)
+two_months=$(p12 two_months)
 soon=$(p12 soon)
 profile_year=$(profile 365)
-profile_soon=$(profile 10)
+profile_soon=$(profile 45)
 dev=(DEV_CERT_P12_BASE64="$year" DEV_CERT_PASSWORD="$password")
 
 check 0 "development certificate for a year" "${dev[@]}"
-check 0 "31 days left" DEV_CERT_P12_BASE64="$month" DEV_CERT_PASSWORD="$password"
-check 1 "20 days left" DEV_CERT_P12_BASE64="$soon" DEV_CERT_PASSWORD="$password"
+check 0 "61 days left" DEV_CERT_P12_BASE64="$two_months" DEV_CERT_PASSWORD="$password"
+check 1 "45 days left" DEV_CERT_P12_BASE64="$soon" DEV_CERT_PASSWORD="$password"
 check 1 "expired" "${dev[@]}" CHECK_CERTIFICATES_NOW=$((now + 400 * day))
-check 1 "29 days left" "${dev[@]}" CHECK_CERTIFICATES_NOW=$((now + 336 * day))
+check 0 "60 days left, on the edge" "${dev[@]}" CHECK_CERTIFICATES_NOW=$((now + 305 * day))
+check 1 "59 days left" "${dev[@]}" CHECK_CERTIFICATES_NOW=$((now + 306 * day))
+check 1 "30 days left" "${dev[@]}" CHECK_CERTIFICATES_NOW=$((now + 335 * day))
 check 1 "no development certificate"
 check 1 "no password" DEV_CERT_P12_BASE64="$year"
 check 1 "no certificate, only a password" DEV_CERT_PASSWORD="$password"
