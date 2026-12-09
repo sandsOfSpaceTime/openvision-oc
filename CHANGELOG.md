@@ -10,6 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 1.2 · TestFlight pipeline (2026-12-09)
+
+#### Added
+- `testflight.yml`: a merge to `main` archives the app in Release, signs it, checks it and uploads it to TestFlight, with no Mac. It also runs by hand, and on the 1st of every month so there is always a build younger than TestFlight's 90 days. It waits for the contract test (decision 42), runs one at a time, and reads its secrets from the `testflight` environment, which only `main` can use (decision 58)
+- Signing with one development certificate of your own and Apple's cloud-managed distribution certificate. The run fails if Xcode signed with a certificate it created itself. A manual-signing fallback sits behind a workflow input, and the monthly run fails 30 days before a certificate or profile expires, so GitHub emails you (decision 59)
+- `check_ipa.sh` checks the exported `.ipa` before the upload: bundle id, build and commit; no App Transport Security exception; Meta's analytics and crash reporting off; export compliance; the privacy manifest against the required-reason APIs the binary uses; no mock glasses; no default URL, token or key in `Config.swift`; and a distribution signature that carries the app's entitlements
+- `docs/fork/SIGNING.md`: making the certificates with OpenSSL in Git Bash, the commands for the environment and its secrets, renewing, and troubleshooting
+- `OpenVision/OC/PrivacyInfo.xcprivacy`, the app's privacy manifest (decision 63)
+- Settings → About shows the version, the build number and the commit (`BuildInfo`, device test D1)
+- Decisions 58 to 68
+
+#### Changed
+- The bundle id is `io.github.sandsofspacetime.openvision.oc`
+- A TestFlight build's number is its run's number and attempt, for example 57.2 (decision 60)
+- Info.plist declares no non-exempt encryption (decision 61) and drops the unused `processing` background mode, which App Store Connect would refuse (decision 62)
+- CI builds the app for a device in Release, as TestFlight gets it, instead of in Debug (decision 68)
+- `contract.yml`: its concurrency group names the workflow, so `testflight.yml`'s call and its own run on the same push don't cancel each other (decision 66), and its "Script tests" job also tests the certificate check
+- Pull requests that change only `testflight.yml` or its scripts skip the macOS job (decision 67)
+- `.gitignore` ignores signing files: keys, certificates, requests and profiles
+- `docs/fork/PLAN.md`: the development certificate among the prerequisites and secrets; the upload is altool, with `--upload-package` only if altool itself fails, and no fastlane; the upload checks run on the exported `.ipa`, with rows for the signature and the privacy manifest; session 1.2's "You first" adds the certificate and email for failed runs
+
 ### Session 3.1 · Voice logic in OVCore (2026-12-08)
 
 #### Added
@@ -78,7 +99,7 @@ follow from `[Unreleased]` on.
 ### Session 1.1 · Fork hygiene, OVCore and CI (2026-12-01)
 
 #### Changed
-- iOS 26.0 minimum; the app is "OpenVision OC", bundle id `in.dinesh.openvision.oc` (from `Config.xcconfig`), app link scheme `openvisionoc`
+- iOS 26.0 minimum; the app is "OpenVision OC", bundle id `io.github.sandsofspacetime.openvision.oc` (from `Config.xcconfig`; session 1.2 set this id), app link scheme `openvisionoc`
 - Every Swift package pinned exactly (`exactVersion` or `revision`), with `Package.resolved` committed and enforced in CI
 - No App Transport Security exceptions: only `https://` and `wss://` connections
 - Meta toolkit analytics and crash reporting opted out
