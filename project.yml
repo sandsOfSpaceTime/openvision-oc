@@ -1,6 +1,6 @@
 name: OpenVision
 options:
-  bundleIdPrefix: in.dinesh.openvision.oc
+  bundleIdPrefix: io.github.sandsofspacetime.openvision.oc
   # Bumped 16 → 18 for the on-device Gemma 4 (MLX) backend, which needs iOS 18 at runtime.
   # Revert to 16 + gate GemmaLocalService behind `if #available(iOS 18)` to keep older support.
   # OpenVision OC: 26.0 for on-device SpeechAnalyzer (docs/fork/PLAN.md, decision 6).

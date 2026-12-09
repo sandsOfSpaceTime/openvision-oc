@@ -23,6 +23,16 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <!-- OpenVision OC: the commit this build was made from, shown in Settings, About. testflight.yml
+         sets OC_COMMIT; other builds leave it empty. -->
+    <key>OCCommit</key>
+    <string>$(OC_COMMIT)</string>
+
+    <!-- OpenVision OC: export compliance. The app's only encryption is exempt: TLS from the OS,
+         Ed25519 signatures that authenticate the device, and hashing (docs/fork/DECISIONS.md,
+         decision 61). -->
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
 
     <!-- Supported Orientations -->
     <key>UISupportedInterfaceOrientations</key>
@@ -74,12 +84,13 @@
         <string>microphone</string>
     </array>
 
-    <!-- Background Modes -->
+    <!-- Background Modes. OpenVision OC: no "processing", which no code uses (no BGTaskScheduler)
+         and which App Store Connect refuses without BGTaskSchedulerPermittedIdentifiers
+         (ITMS-90771). Pocket mode runs on the audio mode (decision 62). -->
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
         <string>fetch</string>
-        <string>processing</string>
         <string>bluetooth-central</string>
         <string>bluetooth-peripheral</string>
         <string>external-accessory</string>

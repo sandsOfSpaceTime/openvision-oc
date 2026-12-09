@@ -7,7 +7,7 @@
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 
 // Bundle identifier for the app (OpenVision OC's default)
-PRODUCT_BUNDLE_IDENTIFIER = in.dinesh.openvision.oc
+PRODUCT_BUNDLE_IDENTIFIER = io.github.sandsofspacetime.openvision.oc
 
 // Meta App ID from https://developer.meta.com
 // Required for glasses registration
