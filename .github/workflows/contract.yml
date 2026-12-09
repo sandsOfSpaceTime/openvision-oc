@@ -4,9 +4,9 @@ name: Contract test
 # .openclaw-version (docs/fork/PLAN.md section 12, layer 3; decisions 41-51). Linux only, so a
 # pull request never waits for a Mac runner. Tools/gateway-probe/contract/run.sh does all of it;
 # run it the same way on a PC with Docker. This workflow also holds the checks that would wake the
-# macOS job if they were in ci.yml (decision 44): the tests for needs_macos.sh, and SwiftLint on
-# the probe. Session 1.2 makes testflight.yml's upload wait for it through workflow_call
-# (decision 42). Every action is pinned to a full commit SHA.
+# macOS job if they were in ci.yml (decision 44): the tests for needs_macos.sh and for
+# testflight.yml's certificate check, and SwiftLint on the probe. testflight.yml's upload waits for
+# it through workflow_call (decision 42). Every action is pinned to a full commit SHA.
 
 on:
   pull_request:
@@ -17,6 +17,7 @@ on:
       - .github/workflows/contract.yml
       - .github/scripts/needs_macos.sh
       - .github/scripts/needs_macos_test.sh
+      - .github/scripts/testflight/**
   push:
     branches: [main]
     paths:
@@ -26,11 +27,14 @@ on:
       - .github/workflows/contract.yml
       - .github/scripts/needs_macos.sh
       - .github/scripts/needs_macos_test.sh
+      - .github/scripts/testflight/**
   workflow_dispatch:
   workflow_call:
 
+# The workflow's name keeps testflight.yml's call apart from this workflow's own run on the same
+# push to main. When called, github.workflow is the caller's name (decision 66).
 concurrency:
-  group: contract-${{ github.event.pull_request.number || github.ref }}
+  group: contract-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -38,7 +42,7 @@ permissions:
 
 jobs:
   scripts:
-    name: needs_macos.sh tests
+    name: Script tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -48,6 +52,9 @@ jobs:
 
       - name: Test needs_macos.sh
         run: bash .github/scripts/needs_macos_test.sh
+
+      - name: Test testflight.yml's certificate check
+        run: bash .github/scripts/testflight/check_certificates_test.sh
 
   lint:
     name: SwiftLint (Tools/gateway-probe)

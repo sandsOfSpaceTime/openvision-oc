@@ -138,7 +138,8 @@ struct SettingsView: View {
                     HStack {
                         Label("Version", systemImage: "info.circle")
                         Spacer()
-                        Text("\(Config.appVersion) (\(Config.buildNumber))")
+                        // OpenVision OC: with the commit (OpenVision/OC/BuildInfo.swift).
+                        Text(BuildInfo.current)
                             .foregroundColor(.secondary)
                     }
 

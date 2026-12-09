@@ -73,6 +73,16 @@ fabric.properties
 # OpenVision OC
 # Exported diagnostics logs stay on your machine (docs/fork/PLAN.md section 13).
 diagnostics/
+# Signing material belongs in the testflight environment's secrets, never in the repo
+# (docs/fork/SIGNING.md).
+*.p8
+*.p12
+*.cer
+*.csr
+*.certSigningRequest
+*.key
+*.mobileprovision
+*.provisionprofile
 # Commit the resolved package pins (PLAN.md section 12's pin gate): re-include only the app's
 # Package.resolved inside the generated project, and OVCore's.
 !OpenVision.xcodeproj/project.xcworkspace/

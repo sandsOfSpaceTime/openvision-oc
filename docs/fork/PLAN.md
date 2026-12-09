@@ -86,7 +86,7 @@ The only required spend is the Apple Developer Program, about ₹8,700 a year. E
 | Item | Why | Cost | Verify |
 | --- | --- | --- | --- |
 | Apple Developer Program, individual | TestFlight, signing certificates, App Store Connect API keys. A free Apple ID cannot use TestFlight and its installs expire after 7 days | 99 USD a year; Indian developers report paying ₹8,700 ([forum](https://developer.apple.com/forums/thread/816656)) | Membership shows Active in the Apple Developer app |
-| App Store Connect app record | TestFlight needs an app to attach builds to | Free | The app appears in App Store Connect → Apps with your bundle id, e.g. `in.dinesh.openvision.oc` |
+| App Store Connect app record | TestFlight needs an app to attach builds to | Free | The app appears in App Store Connect → Apps with your bundle id, e.g. `io.github.<your GitHub handle>.openvision.oc` |
 | App Store Connect API key (Admin role) | Lets CI sign and upload without a Mac. Make it a Team key with the Admin role (the Account Holder may first have to request API access), and store the .p8 safely: it downloads only once | Free | You hold the `.p8` file, key id and issuer id |
 | Meta Wearables Developer Center app | Gives the app id and client token the toolkit needs; registers your Apple Team ID and permissions | Free | Dashboard shows App ID and a client token in `AR\|<app id>\|<hash>` form; camera access is on |
 | Developer Mode in the Meta AI app | Lets your unpublished app register with your glasses | Free | Meta AI → Settings → About: tap the version 5 times, then turn it on |
@@ -98,7 +98,7 @@ Apple says [enrollment in India is only available through the Apple Developer ap
 **Software on the ThinkPad**
 
 - Git, Node.js (for a one-off test-vector script in session 2.1), Claude Code and the GitHub CLI (`gh`).
-- OpenSSL, from Git for Windows or WSL. Only needed if CI falls back to manual signing (section 4).
+- OpenSSL, from Git for Windows or WSL, to make the development certificate CI signs with, and the distribution certificate if CI falls back to manual signing (section 4, `docs/fork/SIGNING.md`).
 - Docker Desktop, so Claude Code can run the fork's platform-neutral tests locally in the official Swift image.
 
 **OpenClaw on the VPS**
@@ -122,6 +122,7 @@ If the container's port isn't 18789, read it first with `openclaw config get gat
 | Secret | Lives in | Never in |
 | --- | --- | --- |
 | App Store Connect API key (`.p8`, key id, issuer id) | GitHub Actions secrets | The repo |
+| Development certificate `.p12` and its password, which CI signs archives with | GitHub Actions secrets; the key and password also in your password manager, for renewing | The repo, chat logs |
 | Distribution certificate `.p12` and its password (fallback signing only) | GitHub Actions secrets | The repo, chat logs |
 | Meta app id and client token | GitHub Actions secrets, written into `Config.xcconfig` at build time | The repo |
 | OpenClaw shared gateway token | Your password manager; typed into the app once while pairing | The app's storage, the repo |
@@ -156,15 +157,15 @@ Claude Code writes the code on your ThinkPad, GitHub's macOS runners compile, te
 
 **Signing without a Mac**
 
-1. **First try cloud signing.** `xcodebuild archive` and `-exportArchive` with `-allowProvisioningUpdates` and the App Store Connect API key (`-authenticationKeyPath`, `-authenticationKeyID`, `-authenticationKeyIssuerID`). Apple signs with a cloud-managed distribution certificate. This needs the key's Admin role.
+1. **First try cloud signing.** `xcodebuild archive` and `-exportArchive` with `-allowProvisioningUpdates` and the App Store Connect API key (`-authenticationKeyPath`, `-authenticationKeyID`, `-authenticationKeyIssuerID`). Apple signs with a cloud-managed distribution certificate. This needs the key's Admin role. Archiving also needs a development identity: CI imports one Apple Development certificate of yours from the secrets, because a runner without one makes Xcode create a new certificate on every run (decision 59, `docs/fork/SIGNING.md`).
 2. **Fallback: manual signing.** Make a private key and certificate request with OpenSSL on the ThinkPad, upload it on developer.apple.com, download the Apple Distribution certificate and bundle both into a `.p12`. Create an App Store provisioning profile on the web. CI imports them into a temporary keychain for each run and deletes it afterwards.
-3. **Upload.** `xcrun altool --upload-app` with the API key, or fastlane's `upload_to_testflight`. Session 1.2 picks whichever works on Xcode 26.6.
+3. **Upload.** `xcrun altool --upload-app` with the API key; success is "UPLOAD SUCCEEDED" in its output, since its exit status can't be trusted. Only if altool itself fails, `xcrun altool --upload-package`. An ITMS error is App Store Connect refusing the build, which another tool can't change. No fastlane (decision 64).
 
 **Keeping CI fast and cheap**
 
 - Cache Swift packages and DerivedData by the hash of `project.yml` and `Package.resolved`. The MLX, Kokoro and Meta toolkit checkouts are the slow part of a cold build.
 - Install Apple's Metal toolchain on the runner if it is missing (`xcodebuild -downloadComponent MetalToolchain`): the on-device model code compiles Metal shaders.
-- Pull requests build and test only; TestFlight uploads run on `main` or by hand. Set the build number from the run number so every upload is unique.
+- Pull requests build and test only; TestFlight uploads run on `main` or by hand. Set the build number from the run number and attempt (57.2) so every upload is unique.
 - GitHub's macOS arm64 runners are often short of capacity, so a macOS job can queue for a long time or be cancelled. The macOS job runs only when a change can affect the app (`.github/scripts/needs_macos.sh` decides), and everything that can run on Linux does: the `OVCore` tests and the gateway contract test.
 
 **Debugging without Xcode**
@@ -636,8 +637,11 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 | --- | --- | --- |
 | Layers 1, 2 and 4 green | `core-tests.yml`, `ci.yml` | Merge |
 | Contract test green | `contract.yml`, path-filtered; `testflight.yml` waits for it | Merge and upload |
-| Built app's `Info.plist`: no `NSAllowsArbitraryLoads`; `MWDAT > Analytics > OptOut` is YES | `testflight.yml`, checked with PlistBuddy on the archive | Upload |
-| Release build doesn't link `MWDATMockDevice` | `testflight.yml` | Upload |
+| The app builds for a device in Release, as TestFlight gets it | `ci.yml` | Merge |
+| Built app's `Info.plist`: no `NSAllowsArbitraryLoads`; `MWDAT > Analytics > OptOut` is YES; `ITSAppUsesNonExemptEncryption` is NO | `testflight.yml`, `check_ipa.sh` on the exported `.ipa` | Upload |
+| Release build doesn't link `MWDATMockDevice` | `testflight.yml`, on the exported `.ipa` | Upload |
+| The signature verifies and carries every entitlement in `OpenVision.entitlements`, and the archive was signed by the imported certificate | `testflight.yml`, on the archive and the exported `.ipa` | Upload |
+| `PrivacyInfo.xcprivacy` declares every required-reason API the app's binary uses | `testflight.yml`, on the exported `.ipa` | Upload |
 | No secrets in the repo (gitleaks) | Every push | Merge |
 | Every package in `project.yml` pinned with `exactVersion` or `revision`, and `Package.resolved` committed | `ci.yml` | Merge |
 | No `print(` and no force unwraps in `OpenVision/OC` and `OVCore` (SwiftLint, scoped to those folders) | `ci.yml` | Merge |
@@ -674,7 +678,7 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment is pending, the sessions that need no Mac run first (2.1 and 2.2, done; then 3.1), and 1.2 and 1.3 follow once the account is active.
+Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). With the account active, 1.2 and 1.3 come next, then 2.3.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
@@ -730,7 +734,7 @@ as a short list before changing anything.
 
 On a branch named s1.1-foundation:
 1. project.yml: deployment target iOS 26.0; bundle id from Config.xcconfig
-   (default in.dinesh.openvision.oc); display name "OpenVision OC"; app link
+   (default from Config.xcconfig.example); display name "OpenVision OC"; app link
    scheme openvisionoc. Pin every package exactly (exactVersion or revision,
    at what Package.resolved resolves today). Leave the Meta toolkit at 0.9.0;
    session 1.3 upgrades it.
@@ -759,39 +763,70 @@ explains each change and anything you did differently from the plan.
 **Session 1.2 · TestFlight pipeline**
 
 - Goal: merging to `main` puts a signed build in TestFlight, with no Mac.
-- You first: create the app record in App Store Connect with your bundle id. In Users and Access → Integrations → App Store Connect API, request API access if asked (the Account Holder does this once), then generate a Team key with the Admin role and download its `.p8`, which can be downloaded only once.
+- You first (step 1 before the session; the rest before you merge its PR, because merging starts the first upload):
+    1. Pick the bundle id. It can't be changed once the app record exists, and the repo is public, so leave your name out: for example `io.github.<your GitHub handle>.openvision.oc`, in lowercase.
+    2. In Certificates, Identifiers & Profiles → Identifiers, register it as an explicit App ID and tick Increased Memory Limit, which the app's entitlements ask for.
+    3. Under Devices, register the iPhone by its UDID, because Xcode signs automatically only for a team with a registered device. Without a Mac, iTunes or the Apple Devices app on Windows shows the UDID when you click the phone's serial number.
+    4. In App Store Connect → Apps, create the app record: "OpenVision OC" (add a suffix if the name is taken; the name on the home screen stays the same), your bundle id, any SKU. Accept any agreement App Store Connect asks for first, because uploads fail until you do.
+    5. In Users and Access → Integrations → App Store Connect API, request access if asked (the Account Holder does this once), then generate a Team key with the Admin role, which cloud signing requires. Download its `.p8`, which can be downloaded only once, to a folder outside the repo, and note the Key ID and the Issuer ID.
+    6. Note your Team ID (developer.apple.com → Account → Membership details). Install TestFlight on the iPhone, and in the app's TestFlight tab create an internal group with automatic distribution and add yourself.
+    7. Make the Apple Development certificate CI signs with, in Git Bash, as `docs/fork/SIGNING.md` part A says.
+    8. Run the commands the session gives you for the "testflight" environment and its secrets.
+    9. In GitHub → Settings → Notifications → Actions, turn on email for failed workflows, so the monthly certificate check reaches you.
 - Done when: the build appears in TestFlight and installs on the iPhone, and D1 passes.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 3, 4 and 12. On a branch
-named s1.2-testflight, build the TestFlight pipeline:
+Read CLAUDE.md, docs/fork/PLAN.md sections 3, 4, 10 and 12, and
+docs/fork/DECISIONS.md row 42. On a branch named s1.2-testflight, build the
+TestFlight pipeline:
 
-1. .github/workflows/testflight.yml: runs on push to main, by hand
-   (workflow_dispatch) and on the 1st of every month, so a build never
-   expires. Its jobs use the "testflight" environment, which holds
-   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID, META_APP_ID and
-   META_CLIENT_TOKEN.
-2. Write Config.xcconfig and Config.swift from those secrets at build time.
-   Never echo them, and delete the files and the key at the end of the job.
+1. .github/workflows/testflight.yml on macos-26 with Xcode 26.6. It runs on
+   push to main, by hand (workflow_dispatch) and on the 1st of every month,
+   so a build never expires, but skips pushes that change only docs,
+   Markdown, the test tool or .openclaw-version; one run at a time. It calls
+   contract.yml and uploads only after that passes (decision 42). Its jobs
+   use a "testflight" environment that only main can use, holding
+   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and APPLE_TEAM_ID, and later
+   META_APP_ID and META_CLIENT_TOKEN. Until those two exist, build for the
+   glasses' Developer Mode.
+2. At build time, write Config.xcconfig from those secrets, and Config.swift
+   with no default URL, token or key (section 10). Never echo a secret, and
+   delete the files and the key at the end of the job, even when it fails.
 3. Archive and export with cloud signing: xcodebuild with
    -allowProvisioningUpdates and -authenticationKeyPath, -authenticationKeyID
-   and -authenticationKeyIssuerID. Build number = the workflow run number.
-4. Before uploading, check the archived app and fail the job if any check
+   and -authenticationKeyIssuerID. Archiving with automatic signing needs a
+   development profile, which Apple makes only for a team with a registered
+   device; my iPhone will be registered. Say in your plan how each fresh
+   runner gets its development signing, and whether repeated runs pile up
+   certificates in my account. The build number is the run number and
+   attempt (for example 57.2), so a re-run after a cancelled Mac job can
+   still upload.
+4. Export the signed .ipa, then check it and fail the job if any check
    fails: no NSAllowsArbitraryLoads; MWDAT Analytics OptOut is YES;
-   MWDATMockDevice not linked; Config.swift has no default values.
-5. Upload with xcrun altool --upload-app and the API key; if that doesn't
-   work on Xcode 26.6, use fastlane's upload_to_testflight instead.
+   MWDATMockDevice not linked; Config.swift holds no default URL, token or
+   key; the app's signature carries every entitlement in
+   OpenVision.entitlements. Set ITSAppUsesNonExemptEncryption to NO if the
+   app qualifies (standard TLS, and signatures only for authentication),
+   and say why in DECISIONS.md.
+5. Upload that .ipa with xcrun altool --upload-app and the API key; if that
+   doesn't work on Xcode 26.6, use fastlane's upload_to_testflight instead.
 6. Add the manual-signing fallback from section 4 behind a workflow input:
    secrets DIST_CERT_P12_BASE64, DIST_CERT_PASSWORD and PROFILE_BASE64, and a
    temporary keychain that is always deleted. Write the steps for creating
-   the certificate with OpenSSL on Windows into docs/fork/SIGNING.md.
+   the certificate with OpenSSL on Windows into docs/fork/SIGNING.md
+   (OpenSSL 3 may need -legacy for the Mac keychain to import the .p12).
 7. Show version, build number and short commit hash on the About screen.
-8. Give me gh secret set --env testflight commands that read each value from
-   a file, so no secret is pasted into a terminal or this chat.
+8. The bundle id is <your bundle id>. Put it in place of the old example
+   bundle id everywhere outside git history: project.yml's bundleIdPrefix,
+   Config.xcconfig.example, CHANGELOG.md and DECISIONS.md.
+9. Give me the commands that create the "testflight" environment, limited
+   to main, and gh secret set --env testflight commands that read each value
+   from a file, so no secret is pasted into a terminal or this chat.
 
-Open the PR. After I merge it, run the workflow on main and watch it with
-gh run watch until the upload succeeds; if cloud signing fails, switch to
-the fallback. Record which one worked in docs/fork/DECISIONS.md (E6).
+Open the PR. After I merge it, watch the run on main with gh run watch
+until the upload succeeds. If cloud signing fails, show me the error before
+switching to the fallback. Record which one worked in
+docs/fork/DECISIONS.md (E6).
 ```
 
 **Session 1.3 · Meta toolkit 1.1 and Diagnostics**
@@ -966,6 +1001,7 @@ steps for the phone and the VPS commands, each printing only what I need.
 
 - Goal: the wake phrase, stop commands, the state machine and sentence splitting, as pure tested code.
 - Done when: the table-driven tests pass on Linux and macOS, and the contract test's stop-word step passes.
+- Status: done in PR #6, merged on 9 December 2026. Decisions 53 to 57 record where it differs from the prompt below; the same PR corrected this plan's account of the abort notice and the Thinking timeout.
 
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 6, 7 and 12 (layer 1), and
@@ -1281,7 +1317,7 @@ Claude Code uses the default in each row unless you answer differently before th
 
 | Question | Default | Needed by |
 | --- | --- | --- |
-| Bundle id and app name | `in.dinesh.openvision.oc`, "OpenVision OC" | Session 1.1 |
+| Bundle id and app name | Your own id without your name, e.g. `io.github.<your GitHub handle>.openvision.oc`; "OpenVision OC" | Session 1.2 |
 | Public or private fork | Public | Session 1.1 |
 | Fast model for the glasses session, and the vision model for `imageModel` | Your Gemini Flash tier for both | Phase 2 |
 | Keep the gateway reachable through Traefik on the public internet? | Your call; the fork never uses it, and closing it shrinks the attack surface | Before phase 2 |
@@ -1314,7 +1350,7 @@ Everything this plan relies on, grouped by where it comes from. Claude Code shou
 **Build, CI and network**
 
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen), [swift-crypto](https://github.com/apple/swift-crypto), [SwiftLint](https://github.com/realm/SwiftLint), [gitleaks](https://github.com/gitleaks/gitleaks).
-- [fastlane `upload_to_testflight`](https://docs.fastlane.tools/actions/upload_to_testflight/), the upload fallback.
+- [altool](https://help.apple.com/asc/appsaltool/en.lproj/static.html), which uploads the builds (decision 64).
 - GitHub: [Actions billing](https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions), [environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 - [Tailscale Serve](https://tailscale.com/kb/1312/serve).
 
