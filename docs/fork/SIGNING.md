@@ -51,7 +51,8 @@ certificate fails instead of passing.
    openssl x509 -inform DER -in development.cer -out dev.pem
    curl -fsSLO https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
    openssl x509 -inform DER -in AppleWWDRCAG3.cer -out wwdr.pem
-   openssl verify -partial_chain -CAfile wwdr.pem dev.pem
+   openssl verify -ignore_critical -partial_chain -CAfile wwdr.pem dev.pem > /dev/null 2>&1 &&
+     echo "chain OK" || echo "chain check failed"
    openssl rand -base64 24 | tr -d '\n' > dev-p12-password.txt
    openssl pkcs12 -export -inkey dev.key -in dev.pem -certfile wwdr.pem \
      -name "OpenVision OC development" \
@@ -61,9 +62,18 @@ certificate fails instead of passing.
      openssl x509 -noout -enddate
    ```
 
-   `openssl verify` should print `dev.pem: OK`, and the last command the expiry date. If the
-   verify fails, `openssl x509 -in dev.pem -noout -issuer` names the intermediate Apple used:
-   download that one from apple.com/certificateauthority instead.
+   The check should print `chain OK`, and the last command the expiry date. It checks only that
+   Apple's intermediate issued your certificate, so the `.p12` carries the right one.
+   - **Why `-ignore_critical`:** Apple marks its own extension in the certificate critical. OpenSSL
+     doesn't know that extension, so a plain `openssl verify` fails with "error 34 at 0 depth lookup:
+     unhandled critical extension". The option skips only that test; the signature, the dates and
+     the chain are still checked.
+   - **Why the output is hidden:** when `openssl verify` fails it prints the certificate's subject,
+     which holds your name and Team ID.
+
+   If it prints `chain check failed`, run `openssl x509 -in dev.pem -noout -issuer`. It prints only
+   Apple's name for the intermediate that issued your certificate. Download that one from
+   apple.com/certificateauthority instead.
 
    **Why these `-keypbe`, `-certpbe` and `-macalg` options.** OpenSSL 3 encrypts a `.p12` with AES
    by default, which the Mac keychain refuses ("MAC verification failed"). The often-quoted

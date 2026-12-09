@@ -31,6 +31,9 @@ follow from `[Unreleased]` on.
 - `.gitignore` ignores signing files: keys, certificates, requests and profiles
 - `docs/fork/PLAN.md`: the development certificate among the prerequisites and secrets; the upload is altool, with `--upload-package` only if altool itself fails, and no fastlane; the upload checks run on the exported `.ipa`, with rows for the signature and the privacy manifest; session 1.2's "You first" adds the certificate and email for failed runs
 
+#### Fixed
+- `docs/fork/SIGNING.md`, part A step 3: the chain check failed on every Apple certificate, with "error 34: unhandled critical extension", because Apple marks its own extension critical. It now passes `-ignore_critical` and prints only "chain OK" or "chain check failed": a failed `openssl verify` prints the certificate's subject, with the holder's name and Team ID.
+
 ### Session 3.1 · Voice logic in OVCore (2026-12-08)
 
 #### Added
