@@ -33,6 +33,7 @@ follow from `[Unreleased]` on.
 
 #### Fixed
 - `docs/fork/SIGNING.md`, part A step 3: the chain check failed on every Apple certificate, with "error 34: unhandled critical extension", because Apple marks its own extension critical. It now passes `-ignore_critical` and prints only "chain OK" or "chain check failed": a failed `openssl verify` prints the certificate's subject, with the holder's name and Team ID.
+- `docs/fork/SIGNING.md`, part A step 3: in Git Bash, the password file ended in a carriage return. Git for Windows' `openssl` is a native Windows program, and `tr -d '\n'` left the `\r`. OpenSSL kept it in the `.p12`'s password, `gh secret set` dropped it, and the first TestFlight run's keychain refused the `.p12`. The step now removes `\r` too, and its check reads the password the way the secret holds it. The troubleshooting table shows how to repair a `.p12` made the old way.
 
 ### Session 3.1 · Voice logic in OVCore (2026-12-08)
 

@@ -53,17 +53,22 @@ certificate fails instead of passing.
    openssl x509 -inform DER -in AppleWWDRCAG3.cer -out wwdr.pem
    openssl verify -ignore_critical -partial_chain -CAfile wwdr.pem dev.pem > /dev/null 2>&1 &&
      echo "chain OK" || echo "chain check failed"
-   openssl rand -base64 24 | tr -d '\n' > dev-p12-password.txt
+   openssl rand -base64 24 | tr -d '\r\n' > dev-p12-password.txt
    openssl pkcs12 -export -inkey dev.key -in dev.pem -certfile wwdr.pem \
      -name "OpenVision OC development" \
      -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
      -passout file:dev-p12-password.txt -out dev.p12
-   openssl pkcs12 -in dev.p12 -passin file:dev-p12-password.txt -nokeys -clcerts |
-     openssl x509 -noout -enddate
+   P12_PASSWORD=$(tr -d '\r\n' < dev-p12-password.txt) openssl pkcs12 -in dev.p12 \
+     -passin env:P12_PASSWORD -nokeys -clcerts | openssl x509 -noout -enddate
    ```
 
    The check should print `chain OK`, and the last command the expiry date. It checks only that
    Apple's intermediate issued your certificate, so the `.p12` carries the right one.
+   - **Why `tr -d '\r\n'`:** Git for Windows' `openssl` is a native Windows program, so its output
+     ends in `\r\n`. With only `\n` removed, the password file keeps a `\r`, and OpenSSL makes it
+     part of the `.p12`'s password. `gh secret set` drops it, so the secret no longer matches. The
+     Mac then refuses the `.p12`: "The user name or passphrase you entered is not correct". The last
+     command reads the password the way the secret will hold it, so a mismatch shows here instead.
    - **Why `-ignore_critical`:** Apple marks its own extension in the certificate critical. OpenSSL
      doesn't know that extension, so a plain `openssl verify` fails with "error 34 at 0 depth lookup:
      unhandled critical extension". The option skips only that test; the signature, the dates and
@@ -192,7 +197,7 @@ Xcode adds the new development certificate to the development profile by itself.
 
 | The run says | What to do |
 | --- | --- |
-| The keychain refused the .p12 | The password secret doesn't match, or the `.p12` was made without the options in part A, step 3. Make it again, and set both secrets |
+| The keychain refused the .p12: "The user name or passphrase you entered is not correct" | The password secret doesn't match the `.p12`. A password file made in Git Bash with `tr -d '\n'` ends in a `\r`, which the `.p12`'s password kept and the secret lost. Run `tr -d '\r\n' < dev-p12-password.txt > p.txt && mv p.txt dev-p12-password.txt`, repeat part A step 3 from `openssl pkcs12 -export`, then set both secrets again. The same message comes from a `.p12` made without step 3's `-keypbe`, `-certpbe` and `-macalg` options |
 | The temporary keychain holds 0 valid identities | The certificate expired or was revoked, or the `.p12` lacks the WWDR G3 intermediate (`-certfile wwdr.pem`) |
 | The archive wasn't signed by the imported certificate | Xcode made its own certificate. Revoke every "Created via API" development certificate on developer.apple.com, then check `APPLE_TEAM_ID` matches the certificate's team |
 | Archiving fails: no profile, or the device limit | Register the iPhone's UDID, and check the App ID has Increased Memory Limit (PLAN.md section 13, session 1.2) |
