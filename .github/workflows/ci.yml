@@ -1,10 +1,12 @@
 name: CI
 
 # Compiles the app and its test target on every pull request and push to main, so a PR that
-# doesn't build never reaches a reviewer. The build is for a generic iOS device with code
+# doesn't build never reaches a reviewer. The app is built for a generic iOS device with code
 # signing off: that proves the code compiles against the SDK without needing certificates,
 # and it matches how the app is actually run (on a phone; the simulator can't do Bluetooth
-# or on-device MLX).
+# or on-device MLX). OpenVision OC builds it in Release, the configuration testflight.yml
+# archives, so a pull request compiles what ships (decision 68); the test target compiles for
+# the simulator, in the test step.
 #
 # Standard GitHub-hosted macOS runners are free for public repositories. Keep this on the
 # plain `macos-*` labels — "larger" runners are billed even for public repos.
@@ -178,7 +180,7 @@ jobs:
           path: .spm
           key: ${{ steps.spm-cache.outputs.cache-primary-key }}
 
-      # 2. The app and its tests build for an iOS device, unsigned. From here on, each step names
+      # 2. The app builds for an iOS device in Release, unsigned. From here on, each step names
       #    the step it needs, so a failed project check doesn't stop the build or the tests.
 
       - name: Show toolchain
@@ -188,16 +190,21 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
 
-      - name: Build for testing
+      - name: Build for a device in Release
         id: build
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        # mlx-swift ships a build plugin (CudaBuild) and mlx-swift-lm uses Swift macros; Xcode
-        # refuses both until a human approves them, which is what the two -skip flags do here.
+        # Release, as testflight.yml archives it, but unsigned (decision 68). mlx-swift ships a
+        # build plugin (CudaBuild) and mlx-swift-lm uses Swift macros; Xcode refuses both until a
+        # human approves them, which is what the two -skip flags do here.
         run: |
           set -o pipefail
-          xcodebuild build-for-testing \
+          # The Debug device build this replaced left its products in the DerivedData cache, and
+          # each save would carry them forward unused: delete them.
+          rm -rf DerivedData/Build/Products/Debug-iphoneos DerivedData/Build/Intermediates.noindex/*/Debug-iphoneos
+          xcodebuild build \
             -project OpenVision.xcodeproj \
             -scheme OpenVision \
+            -configuration Release \
             -destination 'generic/platform=iOS' \
             -clonedSourcePackagesDirPath .spm \
             -derivedDataPath DerivedData \

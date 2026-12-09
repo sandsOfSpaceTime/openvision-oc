@@ -57,6 +57,14 @@ check false "needs_macos.sh" $'.github/scripts/needs_macos.sh\n'
 check false "needs_macos_test.sh" $'.github/scripts/needs_macos_test.sh\n'
 check false "all of session 2.2" $'.openclaw-version\n.github/scripts/needs_macos.sh\n.github/scripts/needs_macos_test.sh\n.github/workflows/contract.yml\nCHANGELOG.md\nTHIRD_PARTY_NOTICES.md\ndocs/fork/DECISIONS.md\nPackages/OVCore/Sources/OVCore/GatewayClient.swift\nPackages/OVCore/Tests/Vectors/frames/chat-run.json\nTools/gateway-probe/Package.swift\nTools/gateway-probe/contract/run.sh\n'
 
+# Skipped from session 1.2: the TestFlight workflow and its scripts, which ci.yml doesn't use.
+check false "testflight.yml" $'.github/workflows/testflight.yml\n'
+check false "testflight scripts" $'.github/scripts/testflight/check_ipa.sh\n.github/scripts/testflight/lib.sh\n'
+check false "testflight script tests" $'.github/scripts/testflight/check_certificates_test.sh\n'
+check false "all of session 1.2's workflow files" $'.github/workflows/testflight.yml\n.github/workflows/contract.yml\n.github/scripts/needs_macos.sh\n.github/scripts/needs_macos_test.sh\n.github/scripts/testflight/keychain.sh\ndocs/fork/SIGNING.md\n'
+check true "ci.yml with testflight.yml" $'.github/workflows/testflight.yml\n.github/workflows/ci.yml\n'
+check true "the Xcode project action testflight.yml uses" $'.github/actions/xcode-project/action.yml\n'
+
 # Near misses: they look like a skipped path and aren't.
 check true "another tool" $'Tools/other/main.swift\n'
 check true "a sibling of the probe" $'Tools/gateway-probe-extra/main.swift\n'
@@ -65,6 +73,9 @@ check true "a copy of .openclaw-version" $'.openclaw-version.bak\n'
 check true "a nested .openclaw-version" $'Tools/.openclaw-version\n'
 check true "another workflow" $'.github/workflows/contract-extra.yml\n'
 check true "another script" $'.github/scripts/needs_macos_other.sh\n'
+check true "a sibling of testflight.yml" $'.github/workflows/testflight-extra.yml\n'
+check true "a script named like the testflight folder" $'.github/scripts/testflight.sh\n'
+check true "a testflight folder elsewhere" $'.github/testflight/check_ipa.sh\n'
 check true "the probe among app files" $'Tools/gateway-probe/Package.swift\nOpenVision/App.swift\n'
 
 # Input shapes.

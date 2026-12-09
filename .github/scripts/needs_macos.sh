@@ -8,7 +8,8 @@
 # tests run on Linux in core-tests.yml. It is also skipped for the gateway contract test, which
 # runs on Linux in contract.yml and never reaches the app: Tools/gateway-probe/ (not in
 # project.yml, so not in the app's package graph), .openclaw-version, contract.yml, and this
-# script and its test, which contract.yml runs. Two exceptions still run it:
+# script and its test, which contract.yml runs. And for testflight.yml and its scripts, which run
+# only on main and which ci.yml doesn't use (decision 67). Two exceptions still run it:
 #   - any file under OpenVision/ or OpenVisionTests/, Markdown included: XcodeGen lists every file
 #     there in the generated project, so adding or removing one makes the committed project stale;
 #   - OVCore's manifests and Package.resolved: OVCore's dependencies are part of the app's package
@@ -24,12 +25,13 @@ while IFS= read -r path || [ -n "$path" ]; do
     docs/* | Packages/OVCore/* | *.md | *.markdown) ;;
     Tools/gateway-probe/* | .openclaw-version | .github/workflows/contract.yml) ;;
     .github/scripts/needs_macos.sh | .github/scripts/needs_macos_test.sh) ;;
+    .github/workflows/testflight.yml | .github/scripts/testflight/*) ;;
     *) needed+=("$path") ;;
   esac
 done
 
 if [ "${#needed[@]}" -eq 0 ]; then
-  echo "Skipping the macOS job: only Markdown, docs/, OVCore code or the contract test changed." >&2
+  echo "Skipping the macOS job: only Markdown, docs/, OVCore code, the contract test or the TestFlight workflow changed." >&2
   echo false
 else
   echo "Running the macOS job: ${#needed[@]} changed file(s) can affect the app, such as:" >&2
