@@ -30,6 +30,7 @@ follow from `[Unreleased]` on.
 - Pull requests that change only `testflight.yml` or its scripts skip the macOS job (decision 67)
 - `.gitignore` ignores signing files: keys, certificates, requests and profiles
 - `docs/fork/PLAN.md`: the development certificate among the prerequisites and secrets; the upload is altool, with `--upload-package` only if altool itself fails, and no fastlane; the upload checks run on the exported `.ipa`, with rows for the signature and the privacy manifest; session 1.2's "You first" adds the certificate and email for failed runs
+- `docs/fork/DECISIONS.md`: experiment E6's result, cloud signing, from the first upload (build 1.10); decision 68's measured cost, about 70 to 100 s more per macOS run; and decision 13's deadline for moving to Xcode 27, April 2027
 
 #### Fixed
 - `docs/fork/SIGNING.md`, part A step 3: the chain check failed on every Apple certificate, with "error 34: unhandled critical extension", because Apple marks its own extension critical. It now passes `-ignore_critical` and prints only "chain OK" or "chain check failed": a failed `openssl verify` prints the certificate's subject, with the holder's name and Team ID.
