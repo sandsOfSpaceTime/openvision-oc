@@ -2,7 +2,6 @@
 // Meta Ray-Ban glasses registration and status
 
 import SwiftUI
-import MWDATCore
 
 struct GlassesSettingsView: View {
     // MARK: - Environment
@@ -27,6 +26,7 @@ struct GlassesSettingsView: View {
                             .foregroundColor(.green)
                         Text("Registered")
                             .foregroundColor(.green)
+                            .accessibilityIdentifier("glasses.registered") // OpenVision OC: UI tests
                         Spacer()
                         Button("Unregister") {
                             showingUnregisterConfirmation = true
@@ -58,7 +58,15 @@ struct GlassesSettingsView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(isRegistering)
+                        .accessibilityIdentifier("glasses.register") // OpenVision OC: UI tests
                     }
+                }
+
+                // OpenVision OC: a problem no retry fixes, such as a build too old for the glasses.
+                if let problem = glassesManager.blockingProblem {
+                    Label(problem.message, systemImage: "xmark.octagon.fill")
+                        .font(.caption)
+                        .foregroundColor(.red)
                 }
 
                 if let error = errorMessage {
@@ -84,6 +92,7 @@ struct GlassesSettingsView: View {
                         Spacer()
                         Text("\(glassesManager.connectedDeviceCount)")
                             .foregroundColor(.secondary)
+                            .accessibilityIdentifier("glasses.deviceCount") // OpenVision OC: UI tests
                     }
 
                     if let device = glassesManager.connectedDevice {
@@ -132,11 +141,7 @@ struct GlassesSettingsView: View {
                     // the SDK's recovery path for that state.
                     Button {
                         Task {
-                            do {
-                                try await Wearables.shared.openDATGlassesAppUpdate()
-                            } catch {
-                                glassesManager.errorMessage = "Glasses app update hand-off failed: \(error.localizedDescription)"
-                            }
+                            await glassesManager.openGlassesAppUpdate() // OpenVision OC: toolkit calls in GlassesManager
                         }
                     } label: {
                         Label("Install/Update Glasses App", systemImage: "arrow.down.circle")

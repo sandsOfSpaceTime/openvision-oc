@@ -10,8 +10,10 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 PRODUCT_BUNDLE_IDENTIFIER = io.github.sandsofspacetime.openvision.oc
 
 // Meta App ID from https://developer.meta.com
-// Required for glasses registration
-META_APP_ID = YOUR_META_APP_ID
+// OpenVision OC: 0 is the glasses' Developer Mode, which skips Meta's attestation; the toolkit then
+// ignores CLIENT_TOKEN (decision 65). testflight.yml writes the real values once the META_APP_ID and
+// META_CLIENT_TOKEN secrets exist.
+META_APP_ID = 0
 
 // Client Token from Meta Developer Console (FULL FORMAT REQUIRED)
 // Format: AR|YOUR_META_APP_ID|YOUR_CLIENT_TOKEN
