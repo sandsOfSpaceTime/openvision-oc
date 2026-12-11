@@ -30,6 +30,11 @@ follow from `[Unreleased]` on.
 - Pull requests that change only `testflight.yml` or its scripts skip the macOS job (decision 67)
 - `.gitignore` ignores signing files: keys, certificates, requests and profiles
 - `docs/fork/PLAN.md`: the development certificate among the prerequisites and secrets; the upload is altool, with `--upload-package` only if altool itself fails, and no fastlane; the upload checks run on the exported `.ipa`, with rows for the signature and the privacy manifest; session 1.2's "You first" adds the certificate and email for failed runs
+- `docs/fork/DECISIONS.md`: experiment E6's result, cloud signing, from the first upload (build 1.10); decision 68's measured cost, about 70 to 100 s more per macOS run; and decision 13's deadline for moving to Xcode 27, April 2027
+
+#### Fixed
+- `docs/fork/SIGNING.md`, part A step 3: the chain check failed on every Apple certificate, with "error 34: unhandled critical extension", because Apple marks its own extension critical. It now passes `-ignore_critical` and prints only "chain OK" or "chain check failed": a failed `openssl verify` prints the certificate's subject, with the holder's name and Team ID.
+- `docs/fork/SIGNING.md`, part A step 3: in Git Bash, the password file ended in a carriage return. Git for Windows' `openssl` is a native Windows program, and `tr -d '\n'` left the `\r`. OpenSSL kept it in the `.p12`'s password, `gh secret set` dropped it, and the first TestFlight run's keychain refused the `.p12`. The step now removes `\r` too, and its check reads the password the way the secret holds it. The troubleshooting table shows how to repair a `.p12` made the old way.
 
 ### Session 3.1 · Voice logic in OVCore (2026-12-08)
 
