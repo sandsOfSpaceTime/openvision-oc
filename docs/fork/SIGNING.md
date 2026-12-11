@@ -197,7 +197,7 @@ Xcode adds the new development certificate to the development profile by itself.
 
 | The run says | What to do |
 | --- | --- |
-| The keychain refused the .p12: "The user name or passphrase you entered is not correct" | The password secret doesn't match the `.p12`. A password file made in Git Bash with `tr -d '\n'` ends in a `\r`, which the `.p12`'s password kept and the secret lost. Run `tr -d '\r\n' < dev-p12-password.txt > p.txt && mv p.txt dev-p12-password.txt`, repeat part A step 3 from `openssl pkcs12 -export`, then set both secrets again. The same message comes from a `.p12` made without step 3's `-keypbe`, `-certpbe` and `-macalg` options |
+| The keychain refused the .p12: "The user name or passphrase you entered is not correct" | The password secret doesn't match the `.p12`. A password file made in Git Bash with `tr -d '\n'` ends in a `\r`, which the `.p12`'s password kept and the secret lost. Run `tr -d '\r\n' < dev-p12-password.txt > p.txt && mv p.txt dev-p12-password.txt`, repeat part A step 3 from `openssl pkcs12 -export`, then set both secrets again |
 | The temporary keychain holds 0 valid identities | The certificate expired or was revoked, or the `.p12` lacks the WWDR G3 intermediate (`-certfile wwdr.pem`) |
 | The archive wasn't signed by the imported certificate | Xcode made its own certificate. Revoke every "Created via API" development certificate on developer.apple.com, then check `APPLE_TEAM_ID` matches the certificate's team |
 | Archiving fails: no profile, or the device limit | Register the iPhone's UDID, and check the App ID has Increased Memory Limit (PLAN.md section 13, session 1.2) |
