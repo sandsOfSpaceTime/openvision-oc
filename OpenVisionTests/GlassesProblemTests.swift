@@ -52,7 +52,7 @@ final class GlassesProblemTests: XCTestCase {
         XCTAssertEqual(GlassesProblem.from(DeviceSessionError.thermalCritical), .tooHot)
         XCTAssertEqual(GlassesProblem.from(RegistrationRequestError.alreadyHandled), .registrationRequestInvalid)
         XCTAssertEqual(GlassesProblem.from(GlassesProblem.batteryLow), .batteryLow)
-        XCTAssertEqual(GlassesProblem.from(URLError(.timedOut)).kind, "URLError")
+        XCTAssertEqual(GlassesProblem.from(URLError(.timedOut)).kind, "NSURLErrorDomain -1001")
         XCTAssertEqual(GlassesProblem.photoFailed.localizedDescription, GlassesProblem.photoFailed.message)
     }
 

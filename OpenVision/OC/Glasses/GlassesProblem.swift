@@ -46,7 +46,10 @@ enum GlassesProblem: Error, Equatable {
         case let error as NavigationError: return GlassesProblem(error)
         case let error as UnregistrationError: return GlassesProblem(error)
         case let error as WearablesHandleURLError: return GlassesProblem(error)
-        default: return .other(kind: String(describing: type(of: error)))
+        default:
+            // Domain and code: type(of:) names a bridged error "NSError", and its text may hold a URL.
+            let nsError = error as NSError
+            return .other(kind: "\(nsError.domain) \(nsError.code)")
         }
     }
 
