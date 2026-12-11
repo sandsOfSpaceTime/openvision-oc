@@ -14,8 +14,9 @@ name: CI
 # OpenVision OC adds, per docs/fork/PLAN.md sections 4 and 12:
 #   macos    - everything that needs a Mac, in one job, so a run waits for one scarce macOS runner
 #              instead of three (decision 26). In order: the committed OpenVision.xcodeproj and
-#              package pins match project.yml; the device build above; OpenVisionTests on the iOS
-#              simulator. It regenerates the project from project.yml first
+#              package pins match project.yml; the device build above, with no mock glasses in it;
+#              OpenVisionTests and OpenVisionUITests on the iOS simulator. It regenerates the
+#              project from project.yml first
 #              (.github/actions/xcode-project).
 #   changes  - skips the macos job for pull requests that change only Markdown, docs/ or OVCore
 #              code (decision 27). Pushes to main always run it.
@@ -217,6 +218,29 @@ jobs:
             DEVELOPMENT_TEAM= \
           | xcbeautify --renderer github-actions
 
+      - name: Check the Release app has no mock glasses
+        # Decision 71: MWDATMockDevice is linked into Debug builds only, through project.yml's
+        # Release EXCLUDED_SOURCE_FILE_NAMES. This is check_ipa.sh's section 6 on the pull request
+        # instead of at upload. MWDATCore must be there, so the check can't pass on an empty app.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          app=DerivedData/Build/Products/Release-iphoneos/OpenVision.app
+          [ -d "$app/Frameworks/MWDATCore.framework" ] || { echo "::error::$app has no Frameworks/MWDATCore.framework: the check would prove nothing."; exit 1; }
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          bad=0
+          found=$(find "$app" -iname '*MWDATMockDevice*')
+          if [ -n "$found" ]; then echo "::error::MWDATMockDevice is in the Release app: $found"; bad=1; fi
+          while IFS= read -r -d '' file; do
+            if otool -L "$file" 2> /dev/null | grep -q MWDATMockDevice; then
+              echo "::error::${file#"$app"/} links MWDATMockDevice"
+              bad=1
+            fi
+          done < <(find "$app" -type f -perm -0100 -print0)
+          if grep -qa MWDATMockDevice "$app/$exe"; then echo "::error::The Release app's binary names MWDATMockDevice"; bad=1; fi
+          if [ "$bad" -eq 0 ]; then echo "MWDATMockDevice is neither in the Release app nor linked by it."; fi
+          exit "$bad"
+
       - name: Upload build log on failure
         if: ${{ !cancelled() && steps.build.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -255,8 +279,12 @@ jobs:
         # WRAPPER_EXTENSION is app or xctest. Signing every target fails on MisakiSwift's resource
         # bundle, whose top-level Resources folder codesign rejects ("bundle format unrecognized").
         # The single quotes keep bash from expanding the $(...) build-setting references.
-        # The two skipped CloudTTSFallbackTests test the Grok/OpenAI cloud-voice fallback, which
-        # OC_HIDE_BACKENDS hides, and are timing-sensitive on CI's simulator (decision 28).
+        # The first two skipped CloudTTSFallbackTests test the Grok/OpenAI cloud-voice fallback, which
+        # OC_HIDE_BACKENDS hides, and are timing-sensitive on CI's simulator (decision 28). The third
+        # aborted the test run when the simulator's audio server stopped answering ("Stop: RPC
+        # timeout. Apparently deadlocked. Aborting now.", decision 79).
+        # The scheme's test targets include OpenVisionUITests, which pairs Meta's mock glasses
+        # (decision 81); its runner is an xctest bundle, so it's signed ad hoc like the unit tests.
         run: |
           set -o pipefail
           xcodebuild test \
@@ -270,6 +298,7 @@ jobs:
             -skipMacroValidation \
             -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testAfterTwoFailuresTheCloudIsNotAskedAgain \
             -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testFailedSentenceIsSpokenInTheAppleVoiceInOrder \
+            -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testAppleSentenceWaitsForTheCloudClipBeforeIt \
             $PACKAGE_RESOLUTION_FLAGS \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \

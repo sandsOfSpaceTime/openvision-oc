@@ -66,7 +66,7 @@ install() {
   if ! security import "$WORK/identity.p12" -k "$KEYCHAIN" -f pkcs12 -P "$password" \
       -T /usr/bin/codesign -T /usr/bin/security > /dev/null 2> "$WORK/import.log"; then
     sed 's/^/  /' "$WORK/import.log"
-    fail "The keychain refused the .p12: a wrong password, or a .p12 the Mac can't read. Make it with -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 (docs/fork/SIGNING.md)."
+    fail "The keychain refused the .p12. The runner's macOS 26 reads OpenSSL 3's default .p12 as well as 3DES, so the likely cause is a DEV_CERT_PASSWORD that doesn't match the .p12, such as a password file that ended in a carriage return (docs/fork/SIGNING.md, Troubleshooting)."
   fi
   rm -f "$WORK/identity.p12" "$WORK/import.log"
   # Lets codesign use the key without a prompt. It prints the key's attributes, its name among

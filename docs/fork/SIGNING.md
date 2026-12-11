@@ -91,8 +91,9 @@ certificate fails instead of passing.
 4. Store it in the environment (see [the commands](#the-environment-and-its-secrets)):
    `DEV_CERT_P12_BASE64` and `DEV_CERT_PASSWORD`.
 
-5. Keep `dev.key` and `dev-p12-password.txt` in your password manager, then delete the folder's
-   copies if you like. Renewing reuses the key.
+5. Keep `dev.key`, `dev.p12` and `dev-p12-password.txt` in your password manager, then delete the
+   folder's copies if you like. With `dev.p12` and its password you can set the two secrets again
+   without rebuilding the `.p12`; renewing the certificate reuses the key.
 
 ## Part B: the distribution certificate and App Store profile (only for the fallback)
 
@@ -138,6 +139,9 @@ gh secret list --env testflight -R "$R"
 ```
 
 `gh secret list` shows only names and dates.
+
+Keep the `AuthKey_*.p8` file in your password manager too: Apple lets you download it only once.
+Without it, setting `ASC_KEY_P8` again means revoking the key and making a new one.
 
 Later, once Meta's Wearables Developer Center gives the app its id and client token (the token in
 its full `AR|<app id>|<token>` form), put each into a file the same way:

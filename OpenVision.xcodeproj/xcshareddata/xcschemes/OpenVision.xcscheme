@@ -52,6 +52,17 @@
                ReferencedContainer = "container:OpenVision.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "5714993679B860D3978F1E1B"
+               BuildableName = "OpenVisionUITests.xctest"
+               BlueprintName = "OpenVisionUITests"
+               ReferencedContainer = "container:OpenVision.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>
