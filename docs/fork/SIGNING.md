@@ -81,10 +81,12 @@ certificate fails instead of passing.
    apple.com/certificateauthority instead.
 
    **Why these `-keypbe`, `-certpbe` and `-macalg` options.** OpenSSL 3 encrypts a `.p12` with AES
-   by default, which the Mac keychain refuses ("MAC verification failed"). The often-quoted
-   `-legacy` fixes that for the Mac but encrypts the certificate with RC2, which OpenSSL 3 reads
-   only with its legacy provider, and the monthly certificate check reads this file with plain
-   OpenSSL 3 on Linux. 3DES with a SHA-1 MAC suits both.
+   by default. macOS 15 and later read that (Apple developer forums, thread 810723), and the
+   runners are on macOS 26, but older Macs refuse it ("MAC verification failed"). 3DES with a
+   SHA-1 MAC imports on those too. The often-quoted `-legacy` would also suit older Macs, but it
+   encrypts the certificate with RC2, which OpenSSL 3 reads only with its legacy provider, and the
+   monthly certificate check reads this file with plain OpenSSL 3 on Linux. It reads 3DES without
+   the legacy provider.
 
 4. Store it in the environment (see [the commands](#the-environment-and-its-secrets)):
    `DEV_CERT_P12_BASE64` and `DEV_CERT_PASSWORD`.
