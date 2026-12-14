@@ -21,7 +21,7 @@ follow from `[Unreleased]` on.
 - The first UI test, `OpenVisionUITests`: it registers and pairs Meta's mock glasses through the app's own screens, then checks Glasses and Diagnostics. The mock is linked into Debug builds only (decisions 71 and 81)
 - `ci.yml` fails a pull request whose Release app contains, links or names `MWDATMockDevice` (decision 71)
 - Unit tests for the logger's redaction, the log's cap and Export, the error messages, Developer Mode detection and the glasses state summary
-- Device tests D22 to D26: registering in Developer Mode, registration from Meta AI, glasses state in Diagnostics, a second photo in a row, and Export
+- Device tests D22 to D26: registering in Developer Mode, registration from Meta AI, glasses state in Diagnostics, starting the glasses' camera twice, and Export
 - Decisions 69 to 81
 
 #### Changed
