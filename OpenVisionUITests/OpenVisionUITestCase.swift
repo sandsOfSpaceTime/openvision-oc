@@ -37,6 +37,9 @@ class OpenVisionUITestCase: XCTestCase {
         }
     }
 
+    /// Not for Objective-C, which an XCTestCase method is exposed to: an async method there can't
+    /// take a closure that doesn't escape.
+    @nonobjc
     func waitForLabel(_ target: XCUIElement, timeout: TimeInterval, _ matches: (String) -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
