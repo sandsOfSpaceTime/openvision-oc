@@ -394,20 +394,20 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 ## 8. Glasses integration
 
-Upgrade the Meta toolkit from 0.9.0 to 1.1.0 (released 20 Nov 2026), pinned exactly as upstream already does, and use it only for what the microphone route can't do: registration, photos, device state and, later, "Hey Meta, start OpenVision". Audio stays on standard Bluetooth (section 7).
+Session 1.3 upgraded the Meta toolkit from 0.9.0 to 1.1.1 (decision 69), pinned exactly as upstream does. The fork uses it only for what the microphone route can't do: registration, photos, device state and, later, "Hey Meta, start OpenVision". Audio stays on standard Bluetooth (section 7).
 
-**Migration from 0.9.0 to 1.1.0**
+**Migration from 0.9.0 to 1.1 (session 1.3, except where a row says otherwise)**
 
 | Change in the toolkit | What the fork does |
 | --- | --- |
 | `deviceStateStream(for:)` removed; state now lives on `Device` | Observe `Device.addDeviceStateListener` for battery, worn state, hinge and thermal level |
 | `createSession` throws `notRegistered` | Wait until `registrationState` is `.registered` before creating a session |
 | `insufficientSDKVersion` is a terminal session error | Show "this build is too old for your glasses, update the app" and stop retrying |
-| `StreamError` cases renamed to `thermalHot`, `batteryLow`, `peakPowerLimit` | Map each to a short spoken message |
-| `capturePhoto` now times out after 10 s instead of 30 s | Treat a timeout as "couldn't take a photo, try again" |
+| `StreamError` cases renamed to `thermalHot`, `batteryLow`, `peakPowerLimit` | Show each on screen and in Diagnostics (`GlassesProblem`); session 4.1 also speaks it |
+| `capturePhoto` now times out after 10 s instead of 30 s | Show "Couldn't take a photo. Try again." (`photoCaptureFailed`); session 4.1 also speaks it |
 | `RegistrationError.unauthorized` and `Wearables.handleUrl(_:onRegistrationRequest:)` added | Handle registration started from the Meta AI app, and show a clear message when the Meta app id is wrong |
-| `DeviceSession.pause()` and `resume()` added | Pause the session between photos to save glasses battery |
-| The separate crash-reporting opt-out was removed | One key, `MWDAT > Analytics > OptOut = YES`, now turns off both analytics and crash reporting |
+| `DeviceSession.pause()` and `resume()` added | Session 4.1: pause the session between photos to save glasses battery. Session 1.3 left upstream's photo path unchanged (decision 77) |
+| The separate crash-reporting opt-out was removed | One key, `MWDAT > Analytics > OptOut = YES`, now turns off both analytics and crash reporting (decision 70) |
 
 **Registration and permissions**
 
@@ -417,7 +417,8 @@ Upgrade the Meta toolkit from 0.9.0 to 1.1.0 (released 20 Nov 2026), pinned exac
 
 **Photos**
 
-- Primary: the toolkit's standalone photo capture (`Camera.photo`, experimental in 1.0), which needs no running video stream. Fallback: upstream's path of a short stream plus `capturePhoto`.
+- Primary: the toolkit's standalone photo capture (`Camera.photo`, experimental in 1.0), which needs no running video stream. Fallback: upstream's path, a short stream and a live frame (`freshLiveFrame()`), because upstream found the one-shot `capturePhoto` unreliable on these glasses with 0.9.0. Session 1.3's D25 note in `DEVICE-TESTS.md` records whether `capturePhoto` works on 1.1.1.
+- Camera link: Bluetooth Classic (decision 72). Wi-Fi gives the camera more bandwidth, but the phone then joins a network the glasses host, and a third-party guide reports about 10 s more before the first frame and the phone's internet moving to mobile data while it's joined, which the Tailscale connection would feel. A build carries one link or the other. Session 4.1 measures a photo over Bluetooth and changes the link only if Bluetooth falls short.
 - A photo is taken only when you ask. Upstream's photo-intent phrases ("what am I looking at", "read this", "look at this") are extended with your own, and a spoken "taking a photo" plays first, so the camera LED is never a surprise.
 - Resize to about 1600 px on the long edge as JPEG before sending (section 6). Keep the photo in memory only, unless you turn on saving in settings.
 
@@ -651,7 +652,7 @@ Signing secrets live in a GitHub environment named `testflight` that only `main`
 
 **Layer 5: the device checklist**
 
-Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date and result for each run; every failure becomes the first task of the next session, together with the exported diagnostics log.
+Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date and result for each run; every failure becomes the first task of the next session, together with the exported diagnostics log. Sessions add tests there as they go (D21 onwards), so `DEVICE-TESTS.md` holds the full list. A session writes tests only for what its own build can do.
 
 | # | Test | How | Pass when |
 | --- | --- | --- | --- |
@@ -678,7 +679,7 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). 1.2 is done; 1.3 comes next, then 2.3.
+Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phase 1 is done; 2.3 comes next, then 3.2.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
@@ -687,7 +688,7 @@ Twelve Claude Code sessions in five phases, plus one optional session, after a p
 | 2 · OpenClaw connection | 2.1 protocol core · 2.2 gateway client and contract test · 2.3 app client | Paired, typed chat streams; D2 to D4 and D13 pass |
 | 3 · Voice and Pocket mode | 3.1 voice logic · 3.2 voice in the app · 3.3 Pocket mode | Wake, latency and pocket targets met; D5 to D11, D14, D15 pass |
 | 4 · Camera and dashboard | 4.1 photos and glasses state · 4.2 voice skill and dashboard | Photos and dashboard by voice: D12, D16, D17 pass |
-| 5 · Hardening | 5.1 hardening · 5.2 experiments, only if the data asks | v1 done: all 20 device tests pass on the same build |
+| 5 · Hardening | 5.1 hardening · 5.2 experiments, only if the data asks | v1 done: every device test in `DEVICE-TESTS.md` passes on the same build |
 
 Read it top to bottom: a phase's sessions run in order, and its gate must pass before the next phase starts.
 
@@ -839,7 +840,8 @@ docs/fork/DECISIONS.md (E6).
     1. Update the Meta AI app and the glasses' firmware, so registration isn't held up by an update prompt.
     2. Set up the Wearables Developer Center account: signing up creates a managed Meta account at work.meta.com (use a personal email, not a work one). Then, under Team → Members, verify your identity and connect the Meta account your glasses use.
     3. Turn on Developer Mode in the Meta AI app (section 3). Builds use the toolkit's Developer Mode values (decision 65), so no project, app id or client token is needed yet.
-- Done when (gate 1): the build installs from TestFlight, the glasses register with it, upstream's photo flow still works, and the diagnostics export opens.
+- Done when (gate 1): the build installs from TestFlight, the glasses register with it, the glasses' camera starts twice from Settings → Glasses (D25), and the diagnostics export opens. The spoken photo flow (D12) needs OpenClaw (session 2.3) and the wake phrase (3.2), so it is checked in session 4.1.
+- Status: done in PR #9, merged on 14 December 2026. Its TestFlight build (commit `b8d80be`) passed D1 and D22 to D26 the same day, so gate 1 passed. Upstream's photo path is unchanged (decision 77) and the camera stays on Bluetooth Classic (decision 72); decisions 69 to 81 record the session.
 
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 4, 8 and 10, and decisions 58
@@ -984,12 +986,16 @@ open a PR. Nothing to test on the phone this session.
 **Session 2.3 · Gateway client in the app**
 
 - Goal: the app pairs with your gateway and streams typed chat, using the phone's own revocable device token.
-- You first: check the Tailscale Serve route from section 3, and have the Serve URL and shared token ready in your password manager. They go into the app on the phone, never into chat.
+- You first:
+    1. Check that the VPS still runs the OpenClaw release in `.openclaw-version` (section 3's command prints only the version). If it differs, say so at the start of the session, so it bumps `.openclaw-version` and the contract test runs against your release.
+    2. Check the Tailscale Serve route from section 3, and that Tailscale is connected on the iPhone.
+    3. Have the Serve URL and the shared token ready in your password manager. They go into the app on the phone, never into chat.
 - Done when (gate 2): D2, D3, D4 and D13 pass using typed chat, and the contract test is green.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 6, 7 ("Background and lock
-screen"), 10 and 12 (layer 2). On a branch named s2.3-gateway-app:
+Read CLAUDE.md, docs/fork/PLAN.md sections 6, 7 ("Background and lock
+screen"), 10 and 12 (layer 2), and decisions 75 and 76 (logging). On a
+branch named s2.3-gateway-app:
 
 1. OpenVision/OC/Security/SecretStore.swift: the only Keychain code, every
    item kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, with "Forget
@@ -1000,19 +1006,28 @@ screen"), 10 and 12 (layer 2). On a branch named s2.3-gateway-app:
    the app comes back; PairingFlow with its UI states, including section
    6's waiting screen.
 3. Replace OpenClawService's internals with GatewayService, keeping the
-   AIBackend interface the rest of the app uses. A stable session key
-   setting, default agent:main:glasses. Stream reply text into the chat view
-   as deltas arrive.
+   AIBackend interface the rest of the app uses and the connection state
+   Diagnostics shows. A stable session key setting, default
+   agent:main:glasses. Stream reply text into the chat view as deltas
+   arrive.
 4. Settings > OpenClaw: Serve URL (wss:// only), Pair, connection status,
    the device id shortened, "set" or "not set" for each secret, and Forget
    everything. The shared token stays in memory and is wiped after pairing.
-5. Keep the connection open in the background only while a voice session
+5. Log through OCLog: the Serve URL, device id and session key only as
+   .private; the shared token, the device token and keys never, not even
+   as .private. Add Diagnostics events and counters for connects,
+   reconnects, pairing steps and close codes; the export still names no
+   URL, tailnet or id (D26).
+6. Keep the connection open in the background only while a voice session
    is active (a flag phase 3 will set); otherwise keep upstream's suspend
    behaviour.
-6. The simulator tests in section 12 (layer 2).
+7. The simulator tests in section 12 (layer 2).
 
-Push, watch CI until green, open a PR. After I merge, give me the pairing
-steps for the phone and the VPS commands, each printing only what I need.
+Push, watch CI until green and open a PR. After I merge, watch the
+TestFlight run until "UPLOAD SUCCEEDED"; if signing fails or App Store
+Connect refuses the build, show me the error and stop. Then give me the
+pairing steps for the phone and the VPS commands, each printing only what
+I need, and list only the device tests this build can pass.
 ```
 
 **Phase 3 · Voice and Pocket mode**
@@ -1131,26 +1146,40 @@ Push, watch CI until green, open a PR, and list the device tests to run.
 **Session 4.1 · Photos and glasses state**
 
 - Goal: "what am I looking at" works, and the camera is used only when you ask.
-- Done when: D12 passes and the mock-device photo tests are green.
+- Done when: D12 passes, also for a second photo right after the first, and the mock-device photo tests are green.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 6 ("Sending a turn"), 8 and 12
-(layer 4). On a branch named s4.1-photos:
+Read CLAUDE.md, docs/fork/PLAN.md sections 6 ("Sending a turn"), 8 and 12
+(layer 4), and decisions 71 to 77. On a branch named s4.1-photos:
 
-1. PhotoCapture: the toolkit's standalone Camera.photo first, upstream's
-   short stream plus capturePhoto as the fallback; pause the device session
-   between photos.
-2. Photo intents: upstream's phrases plus an editable list. Say "taking a
+1. PhotoCapture: the toolkit's standalone Camera.photo first. The fallback
+   is upstream's short stream and live frame (freshLiveFrame(), decision
+   77), or capturePhoto if DEVICE-TESTS.md's D25 note shows it works on
+   the toolkit in use. Pause the device session between photos with
+   pause() and resume(), and start a new session when a resumed one isn't
+   .started within 5 s.
+2. Camera link: add each photo's time from request to JPEG, and its size,
+   to Diagnostics, so a device test measures photos over Bluetooth Classic
+   (decision 72). Keep Bluetooth unless those numbers fall short; if they
+   do, propose Wi-Fi in the PR with its costs (the phone joins the
+   glasses' network, a first frame reported about 10 s later, and the
+   phone's internet on mobile data meanwhile).
+3. Photo intents: upstream's phrases plus an editable list. Say "taking a
    photo" before capturing; ask for the toolkit's camera permission on first
    use.
-3. Resize to about 1600 px on the long edge as JPEG, check the size against
+4. Resize to about 1600 px on the long edge as JPEG, check the size against
    policy.attachments.maxImageBytes from hello-ok, and keep photos in memory
    unless saving is turned on.
-4. Spoken messages for thermalHot, batteryLow, peakPowerLimit and the
-   10-second capture timeout; voice keeps working when photos are refused.
-5. Mock-device UI tests for both capture paths and the refusals.
+5. Speak GlassesProblem's messages (session 1.3) for thermalHot,
+   batteryLow, peakPowerLimit and photoCaptureFailed; voice keeps working
+   when photos are refused.
+6. Extend OpenVisionUITests with mock-device tests for both capture paths
+   and the refusals.
 
-Push, watch CI until green, open a PR, and list the device tests to run.
+Push, watch CI until green and open a PR. After I merge, watch the
+TestFlight run until "UPLOAD SUCCEEDED"; if signing fails or App Store
+Connect refuses the build, show me the error and stop. Then list only the
+device tests this build can pass.
 ```
 
 **Session 4.2 · Dashboard by voice and briefings**
@@ -1185,7 +1214,7 @@ Push, watch CI until green, open a PR, and list the device tests to run.
 **Session 5.1 · Security pass and the full checklist**
 
 - Goal: the fork meets section 10 everywhere, and every device test passes on one build.
-- Done when (gate 5): all 20 device tests pass on the same build. That is v1.
+- Done when (gate 5): every device test in `docs/fork/DEVICE-TESTS.md` passes on the same build. That is v1.
 
 ```
 Read CLAUDE.md and docs/fork/PLAN.md sections 10, 12 and 14. On a branch
