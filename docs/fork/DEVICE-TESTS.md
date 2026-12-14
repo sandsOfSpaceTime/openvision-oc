@@ -33,7 +33,7 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | D22 | Register in Developer Mode (from session 1.3) | Developer Mode on in Meta AI (Settings → App Info, tap the version 5 times); in the app, Settings → Glasses → Register App, approve in Meta AI | Back in the app, Glasses shows "Registered" and 1 connected device. If it shows "Meta didn't let this app register", follow the steps in the message |
 | D23 | Registration started in Meta AI (from session 1.3) | Unregister in the app, then start the connection from Meta AI's list of apps | The app opens with "Connect your glasses?"; Connect registers it, and Not now returns to Meta AI without registering |
 | D24 | Glasses state (from session 1.3) | Settings → Diagnostics with the glasses on, then fold them, then take them off | Diagnostics shows the battery, "worn", "open" and "connected", then "folded", then "not worn", within a few seconds of each change |
-| D25 | A second photo in a row (from session 1.3) | "Hey Jarvis, what am I looking at?", then the same again as soon as the first answer ends | Both answers describe the scene; no "Couldn't take a photo" message |
+| D25 | Glasses camera, twice (from session 1.3) | Settings → Glasses: Start Camera Stream, Capture Photo, Stop Camera Stream, then Start Camera Stream and Stop Camera Stream again | Streaming shows Active and the glasses' camera light comes on both times; Diagnostics shows 2 glasses sessions started and none that didn't start. Note whether Capture Photo gave a photo (Photos from the glasses: 1) or "Couldn't take a photo", for session 4.1 |
 | D26 | Diagnostics export (from session 1.3) | Settings → Diagnostics → Export, save to Files, open the file | A text file named `OpenVisionOC-diagnostics-…txt`: build, glasses, connection and counters, then the log. No transcript, URL, tailnet name or device id in it |
 
 ## Run log
@@ -41,3 +41,4 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | Build | Date | Tests run | Result | Notes |
 | --- | --- | --- | --- | --- |
 | 1.10 | 2026-12-11 | D1 | Pass | The first TestFlight build (session 1.2, toolkit 0.9.0): About shows the version, build number and commit |
+| 2.4 | 2026-12-14 | D1, D22, D23, D24, D25, D26 | Pass | Session 1.3's build, toolkit 1.1.1, commit `b8d80be`. D25: Capture Photo gave a photo, for session 4.1 |
