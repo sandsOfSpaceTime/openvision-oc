@@ -62,6 +62,6 @@ final class GlassesPairingUITests: OpenVisionUITestCase {
         XCTAssertTrue(registered, "Diagnostics shows the registration, saw \"\(registration.label)\"")
         let devices = await waitForLabel(element("diagnostics.devices"), timeout: 10) { $0 == "1" }
         XCTAssertTrue(devices, "Diagnostics shows one device")
-        XCTAssertTrue(element("diagnostics.export").waitForExistence(timeout: 5), "Export is there")
+        XCTAssertTrue(scrollDown(to: "diagnostics.export"), "Export is there")
     }
 }

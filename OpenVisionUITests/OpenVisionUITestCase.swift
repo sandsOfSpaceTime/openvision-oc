@@ -28,6 +28,15 @@ class OpenVisionUITestCase: XCTestCase {
         }
     }
 
+    /// Scrolls down until `identifier` is there: a List only makes the rows near the screen.
+    func scrollDown(to identifier: String) -> Bool {
+        for _ in 0..<6 {
+            if element(identifier).waitForExistence(timeout: 1) { return true }
+            app.swipeUp(velocity: .slow)
+        }
+        return element(identifier).waitForExistence(timeout: 1)
+    }
+
     func goBack() {
         let back = app.navigationBars.buttons["Settings"]
         if back.exists {
