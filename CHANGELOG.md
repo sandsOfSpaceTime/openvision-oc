@@ -10,6 +10,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 1.3 · Meta toolkit 1.1.1 and Diagnostics (2026-12-11)
+
+#### Added
+- Settings → Diagnostics: the glasses' registration, devices, session and state (battery, worn, hinges, temperature, link), the OpenClaw connection, the audio route, counters since launch and the latest events, with Export, which shares them and the log kept on the phone as a text file (decision 76)
+- `OCLog`, the fork's logger: `os.Logger` with transcripts, URLs and ids private, and a redacted, size-capped log on the device (two files of 256 KB) for Export. A message whose string has no privacy marker doesn't compile (decision 76)
+- In Release builds, upstream's `print` and `NSLog` calls go to the system log as private, through one fork file and with no upstream edits; Debug builds print as before (decision 75)
+- Registration started in the Meta AI app opens a "Connect your glasses?" sheet (decision 73)
+- On-screen messages for toolkit 1.1's errors: `RegistrationError.unauthorized` (with the Developer Mode steps), `DeviceSessionError.notRegistered`, the renamed `StreamError` cases and `photoCaptureFailed`. `insufficientSDKVersion` is terminal: sessions stop until the app is relaunched, with "This build is too old for your glasses" (decisions 73, 74 and 77)
+- The first UI test, `OpenVisionUITests`: it registers and pairs Meta's mock glasses through the app's own screens, then checks Glasses and Diagnostics. The mock is linked into Debug builds only (decisions 71 and 81)
+- `ci.yml` fails a pull request whose Release app contains, links or names `MWDATMockDevice` (decision 71)
+- Unit tests for the logger's redaction, the log's cap and Export, the error messages, Developer Mode detection and the glasses state summary
+- Device tests D22 to D26: registering in Developer Mode, registration from Meta AI, glasses state in Diagnostics, a second photo in a row, and Export
+- Decisions 69 to 81
+
+#### Changed
+- Meta's toolkit (meta-wearables-dat-ios) is 1.1.1, from `github.com/meta/meta-wearables-dat-ios` instead of 0.9.0 from `facebook/` (decision 69). Its calls moved out of `OpenVisionApp.swift` and `GlassesSettingsView.swift` into `GlassesManager`, and `OpenVisionApp.swift` keeps three one-line hooks (decision 78). Upstream's photo path is unchanged (decision 77)
+- Info.plist drops `MWDAT > CrashReporting`, which toolkit 1.1 removed; the analytics opt-out, which now covers crash reports too, stays on (decision 70, superseding 17)
+- `Config.xcconfig.example` uses Developer Mode, `META_APP_ID = 0`, like TestFlight builds (decision 80)
+- CI skips one more audio test on the simulator, which aborted when the simulator's audio server deadlocked (decision 79)
+- `needs_macos.sh` runs the macOS job for changes under `OpenVisionUITests/`
+- `.gitignore` ignores only the root `diagnostics/` folder: on Windows and macOS, git ignores case, so the old rule also hid `OpenVision/OC/Diagnostics/`
+- `docs/fork/SIGNING.md`: keep `dev.p12` with `dev.key` and its password, so both secrets can be set again without rebuilding it; keep the `.p8` in a password manager, since Apple lets you download it only once
+- `docs/fork/DEVICE-TESTS.md`: build 1.10 passed D1
+
+#### Fixed
+- `keychain.sh`: when the keychain refused the `.p12`, the message blamed OpenSSL 3's default encryption, which the runners' macOS 26 reads. It now points to the likely cause, a password that doesn't match the `.p12`, and to SIGNING.md's troubleshooting
+
 ### Session 1.2 · TestFlight pipeline (2026-12-09)
 
 #### Added

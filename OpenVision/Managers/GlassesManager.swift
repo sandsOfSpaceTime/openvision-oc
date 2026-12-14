@@ -1,5 +1,7 @@
 // OpenVision - GlassesManager.swift
 // Singleton manager for Meta Ray-Ban glasses via DAT SDK
+// OpenVision OC: toolkit 1.1.1 (docs/fork/PLAN.md section 8). Every toolkit call lives here or in
+// OpenVision/OC/Glasses; errors become GlassesProblem messages; logs go through OCLog with ids private.
 
 import Foundation
 import SwiftUI
@@ -19,6 +21,9 @@ final class GlassesManager: ObservableObject {
 
     /// Whether the app is registered with Meta AI
     @Published var isRegistered: Bool = false
+
+    /// OpenVision OC: the toolkit's registration state, for Diagnostics.
+    @Published private(set) var registrationState: RegistrationState = .unavailable
 
     /// Currently connected device identifier
     @Published var connectedDevice: DeviceIdentifier?
@@ -42,9 +47,23 @@ final class GlassesManager: ObservableObject {
     /// Error message for UI display
     @Published var errorMessage: String?
 
+    /// OpenVision OC: the device session's state, for Diagnostics.
+    @Published private(set) var sessionState: DeviceSessionState?
+
+    /// OpenVision OC: a problem no retry can fix (the glasses need a newer toolkit). While set, no
+    /// session is started; it clears when the app is relaunched.
+    @Published private(set) var blockingProblem: GlassesProblem?
+
+    /// OpenVision OC: a registration request from Meta AI, waiting for the user's answer.
+    @Published var registrationPrompt: MetaRegistrationPrompt?
+
+    /// OpenVision OC: the active glasses' battery, worn state, hinges and temperature.
+    let stateMonitor = GlassesStateMonitor()
+
     // MARK: - Private Properties
 
-    private let wearables = Wearables.shared
+    // Read each time: in UI tests, MockDeviceKit replaces the shared instance after configure().
+    private var wearables: any WearablesInterface { Wearables.shared }
     // 0.9.0 camera lifecycle: DeviceSession owns the device link, Camera owns the camera
     // hardware, camera.stream carries frames. Stopping the camera cascades to the stream.
     private var deviceSession: DeviceSession?
@@ -57,6 +76,8 @@ final class GlassesManager: ObservableObject {
     private var videoFrameListenerToken: (any AnyListenerToken)?
     private var photoDataListenerToken: (any AnyListenerToken)?
     private var errorListenerToken: (any AnyListenerToken)?
+    private var sessionStateToken: (any AnyListenerToken)?
+    private var sessionErrorToken: (any AnyListenerToken)?
 
     // MARK: - Callbacks
 
@@ -73,35 +94,119 @@ final class GlassesManager: ObservableObject {
     // MARK: - Initialization
 
     private init() {
-        print("[GlassesManager] Initializing")
+        OCLog.info(.glasses, "GlassesManager starting")
         setupRegistrationListener()
         setupDevicesListener()
+    }
+
+    // MARK: - Configuration (OpenVision OC)
+
+    /// Configures the toolkit, from the app's init, before anything uses GlassesManager.shared.
+    /// Also starts Diagnostics and, in Debug builds launched by the UI tests, the mock glasses.
+    static func configure() {
+        Diagnostics.start()
+        do {
+            try Wearables.configure()
+            let mode = GlassesProblem.isDeveloperMode() ? "Developer Mode" : "app id"
+            OCLog.info(.glasses, "Toolkit configured (\(mode, privacy: .public))")
+        } catch {
+            OCLog.error(.glasses, "Toolkit configuration failed: \(error: error)")
+        }
+        #if DEBUG
+        MockGlasses.enableIfUITesting()
+        #endif
+    }
+
+    /// Whether `url` is a toolkit callback from Meta AI. Other links never reach the toolkit.
+    nonisolated static func isMetaAICallback(_ url: URL) -> Bool {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return items.contains { $0.name == "metaWearablesAction" }
+    }
+
+    /// Handles a URL the app was opened with: a registration callback, or a registration request
+    /// started in Meta AI, which shows MetaRegistrationRequestView.
+    func handleURL(_ url: URL) {
+        guard Self.isMetaAICallback(url) else {
+            OCLog.info(.app, "Opened with a link that isn't from Meta AI: \(url, privacy: .private)")
+            return
+        }
+        OCLog.count(.metaAICallbacks)
+        OCLog.info(.glasses, "Meta AI callback: \(url, privacy: .private)")
+        Task {
+            do {
+                let handled = try await wearables.handleUrl(url) { [weak self] request in
+                    Task { @MainActor in self?.presentRegistrationRequest(request) }
+                }
+                OCLog.info(.glasses, "Meta AI callback handled: \(handled)")
+            } catch {
+                report(GlassesProblem.from(error), while: "handling a Meta AI callback")
+            }
+        }
+    }
+
+    private func presentRegistrationRequest(_ request: RegistrationRequest) {
+        OCLog.count(.metaAIRequests)
+        OCLog.info(.glasses, "Registration request from Meta AI (flow \(request.flowID, privacy: .private))")
+        registrationPrompt = MetaRegistrationPrompt(request: request)
+    }
+
+    /// Accepts a request from Meta AI. Returns the problem when it fails; the sheet stays to show it.
+    func continueRegistrationRequest(_ prompt: MetaRegistrationPrompt) async -> GlassesProblem? {
+        do {
+            try await prompt.request.continueRegistration()
+            OCLog.info(.glasses, "Registration request from Meta AI accepted")
+            if registrationPrompt?.id == prompt.id { registrationPrompt = nil }
+            return nil
+        } catch {
+            let problem = GlassesProblem.from(error)
+            report(problem, while: "accepting Meta AI's registration request", show: false)
+            return problem
+        }
+    }
+
+    /// Declines a request from Meta AI and closes the sheet. Existing registration is kept.
+    func cancelRegistrationRequest(_ prompt: MetaRegistrationPrompt, returnToMetaAI: Bool) async {
+        do {
+            try await prompt.request.cancelRegistration(returnToMetaAI: returnToMetaAI)
+            OCLog.info(.glasses, "Registration request from Meta AI declined (back to Meta AI: \(returnToMetaAI))")
+        } catch {
+            report(GlassesProblem.from(error), while: "declining Meta AI's registration request", show: false)
+        }
+        if registrationPrompt?.id == prompt.id { registrationPrompt = nil }
     }
 
     // MARK: - Registration
 
     /// Register app with Meta AI
     func register() async throws {
-        print("[GlassesManager] Starting registration")
+        OCLog.info(.glasses, "Starting registration")
 
         // Check if already registered
-        for await state in wearables.registrationStateStream() {
-            if case .registered = state {
-                print("[GlassesManager] Already registered")
-                isRegistered = true
-                return
-            }
-            break
+        if wearables.registrationState == .registered {
+            OCLog.info(.glasses, "Already registered")
+            isRegistered = true
+            return
         }
 
         // Start registration flow
-        try await wearables.startRegistration()
-        print("[GlassesManager] Registration initiated, waiting for Meta AI callback")
+        OCLog.count(.registrationsStarted)
+        do {
+            try await wearables.startRegistration()
+        } catch {
+            let problem = GlassesProblem.from(error)
+            if problem == .alreadyRegistered {
+                isRegistered = true
+                return
+            }
+            report(problem, while: "starting registration", show: false)
+            throw problem
+        }
+        OCLog.info(.glasses, "Registration initiated, waiting for Meta AI callback")
     }
 
     /// Unregister app from Meta AI
     func unregister() async {
-        print("[GlassesManager] Starting unregistration")
+        OCLog.info(.glasses, "Starting unregistration")
 
         // Stop streaming first if active
         if isStreaming {
@@ -114,10 +219,23 @@ final class GlassesManager: ObservableObject {
             connectedDevice = nil
             connectedDeviceCount = 0
             errorMessage = nil
-            print("[GlassesManager] Unregistration successful")
+            OCLog.info(.glasses, "Unregistration successful")
         } catch {
-            errorMessage = "Unregister failed: \(error.localizedDescription)"
-            print("[GlassesManager] Unregistration error: \(error)")
+            let problem = GlassesProblem.from(error)
+            errorMessage = "Unregister failed: \(problem.message)"
+            report(problem, while: "unregistering", show: false)
+        }
+    }
+
+    /// OpenVision OC: opens Meta AI to install or update the app on the glasses (was in
+    /// GlassesSettingsView).
+    func openGlassesAppUpdate() async {
+        do {
+            try await wearables.openDATGlassesAppUpdate()
+        } catch {
+            let problem = GlassesProblem.from(error)
+            errorMessage = "Glasses app update hand-off failed: \(problem.message)"
+            report(problem, while: "opening the glasses app update", show: false)
         }
     }
 
@@ -125,59 +243,70 @@ final class GlassesManager: ObservableObject {
 
     /// Start camera streaming from glasses
     func startStreaming() async {
+        if let blockingProblem {
+            errorMessage = blockingProblem.message
+            OCLog.info(.glasses, "No session: \(blockingProblem.kind, privacy: .public) until relaunch")
+            return
+        }
+
+        // Toolkit 1.1 throws notRegistered from createSession: wait for .registered first.
         guard isRegistered else {
-            errorMessage = "Not registered with Meta AI"
-            print("[GlassesManager] Cannot start streaming - not registered")
+            errorMessage = GlassesProblem.notRegistered.message
+            OCLog.info(.glasses, "Cannot start streaming - not registered")
             return
         }
 
         guard !isStreaming else {
-            print("[GlassesManager] Already streaming")
+            OCLog.info(.glasses, "Already streaming")
             return
         }
 
         // Check for connected device
         guard let deviceId = connectedDevice else {
-            errorMessage = "No glasses connected"
-            print("[GlassesManager] Cannot start streaming - no device connected")
+            errorMessage = GlassesProblem.notConnected.message
+            OCLog.info(.glasses, "Cannot start streaming - no device connected")
             return
         }
 
-        print("[GlassesManager] Starting camera stream for device: \(deviceId)")
+        OCLog.info(.glasses, "Starting camera stream for device: \(deviceId, privacy: .private)")
 
         // Diagnostic (issue #55 follow-up): the SDK's own verdict on whether it can drive
         // this hardware — surfaces firmware/SDK mismatches that otherwise fail as an opaque
         // "Device unavailable" at session start.
         if let device = wearables.deviceForIdentifier(deviceId) {
-            print("[GlassesManager] Device \(device.nameOrId()): type=\(device.deviceType()) link=\(device.linkState) compatibility=\(device.compatibility())")
-            if device.compatibility() == .deviceUpdateRequired {
-                errorMessage = "Glasses firmware update required — update in the Meta AI app"
-            } else if device.compatibility() == .sdkUpdateRequired {
-                errorMessage = "Glasses too new for this SDK version"
+            let compatibility = device.compatibility()
+            let name = device.nameOrId(), type = device.deviceType().rawValue, link = device.linkState.logName
+            OCLog.info(.glasses, "Device \(name, privacy: .private): type=\(type, privacy: .public) link=\(link, privacy: .public) compatibility=\(compatibility.logName, privacy: .public)")
+            if compatibility == .deviceUpdateRequired {
+                errorMessage = GlassesProblem.firmwareUpdateRequired.message
+            } else if compatibility == .sdkUpdateRequired {
+                block(.sdkTooOld)
+                return
             }
         } else {
-            print("[GlassesManager] deviceForIdentifier returned nil")
+            OCLog.info(.glasses, "deviceForIdentifier returned nil")
         }
 
         // Request camera permission first (like xmeta does)
         do {
             var status = try await wearables.checkPermissionStatus(.camera)
-            print("[GlassesManager] Camera permission status: \(status)")
+            OCLog.info(.glasses, "Camera permission status: \(status.logName, privacy: .public)")
 
             if status != .granted {
-                print("[GlassesManager] Requesting camera permission...")
+                OCLog.info(.glasses, "Requesting camera permission...")
                 status = try await wearables.requestPermission(.camera)
-                print("[GlassesManager] After request, status: \(status)")
+                OCLog.info(.glasses, "After request, status: \(status.logName, privacy: .public)")
             }
 
             guard status == .granted else {
-                errorMessage = "Camera permission denied"
-                print("[GlassesManager] Camera permission not granted")
+                errorMessage = GlassesProblem.cameraPermissionDenied.message
+                OCLog.info(.glasses, "Camera permission not granted")
                 return
             }
         } catch {
-            errorMessage = "Permission error: \(error.localizedDescription)"
-            print("[GlassesManager] Permission error: \(error)")
+            let problem = GlassesProblem.from(error)
+            errorMessage = "Permission error: \(problem.message)"
+            report(problem, while: "checking camera permission", show: false)
             return
         }
 
@@ -193,27 +322,20 @@ final class GlassesManager: ObservableObject {
         do {
             let session = try wearables.createSession(deviceSelector: specificSelector)
             deviceSession = session
+            setupSessionListeners(session)
 
             // Order matters (SDK docs): the session must be STARTED before addCamera —
             // attaching the camera to an idle session returns nil (issue #55, Blayzer test).
             // Subscribe to state before start() so the .started transition can't be missed.
-            let stateStream = session.stateStream()
             // The session can abort during startup (starting -> stopping -> stopped) with the
-            // reason only on its error stream — log it or we debug blind (seen on Gen 1/2).
-            let sessionErrorTask = Task {
-                for await error in session.errorStream() {
-                    print("[GlassesManager] Device session error: \(error) — \(error.description)")
-                    await MainActor.run { self.errorMessage = "Session error: \(error.description)" }
-                }
-            }
-            defer { sessionErrorTask.cancel() }
-            print("[GlassesManager] Starting device session...")
+            // reason only on its error publisher, which setupSessionListeners reports.
+            let stateStream = session.stateStream()
+            OCLog.info(.glasses, "Starting device session...")
             try session.start()
 
             let started = await withTaskGroup(of: Bool.self) { group in
                 group.addTask {
                     for await state in stateStream {
-                        print("[GlassesManager] Device session state: \(state)")
                         if state == .started { return true }
                         if state == .stopped { return false }
                     }
@@ -228,18 +350,22 @@ final class GlassesManager: ObservableObject {
                 return first
             }
             guard started else {
-                errorMessage = "Device session did not start (timeout)"
-                print("[GlassesManager] Device session failed to reach .started")
+                if errorMessage == nil { errorMessage = GlassesProblem.sessionTimedOut.message }
+                OCLog.count(.sessionsFailed)
+                OCLog.error(.glasses, "Device session failed to reach .started")
                 dumpSDKLogs(since: 30)
                 session.stop()
+                cleanupSessionListeners()
                 deviceSession = nil
                 return
             }
 
             guard let cam = try session.addCamera(config: config) else {
                 errorMessage = "Failed to attach camera to device session"
-                print("[GlassesManager] addCamera returned nil")
+                OCLog.count(.sessionsFailed)
+                OCLog.error(.glasses, "addCamera returned nil")
                 session.stop()
+                cleanupSessionListeners()
                 deviceSession = nil
                 return
             }
@@ -248,11 +374,15 @@ final class GlassesManager: ObservableObject {
             setupStreamListeners(stream: cam.stream)
             cam.stream.start()
             isStreaming = true
-            print("[GlassesManager] Streaming started successfully")
+            OCLog.count(.sessionsStarted)
+            OCLog.info(.glasses, "Streaming started successfully")
         } catch {
-            errorMessage = "Stream start failed: \(error.localizedDescription)"
-            print("[GlassesManager] Stream start error: \(error)")
+            let problem = GlassesProblem.from(error)
+            OCLog.count(.sessionsFailed)
+            report(problem, while: "starting the camera stream")
+            deviceSession?.stop()
             cleanupStreamListeners()
+            cleanupSessionListeners()
             camera = nil
             deviceSession = nil
         }
@@ -262,19 +392,20 @@ final class GlassesManager: ObservableObject {
     func stopStreaming() async {
         guard isStreaming || camera != nil || deviceSession != nil else { return }
 
-        print("[GlassesManager] Stopping camera stream")
+        OCLog.info(.glasses, "Stopping camera stream")
 
         camera?.stop()          // cascades to the stream
         deviceSession?.stop()
 
         cleanupStreamListeners()
+        cleanupSessionListeners()
         camera = nil
         deviceSession = nil
         isStreaming = false
         lastFrame = nil
         lastFrameTime = .distantPast
 
-        print("[GlassesManager] Streaming stopped")
+        OCLog.info(.glasses, "Streaming stopped")
     }
 
     /// Capture a photo from the glasses camera
@@ -284,14 +415,35 @@ final class GlassesManager: ObservableObject {
             return
         }
 
-        print("[GlassesManager] Capturing photo")
+        OCLog.info(.glasses, "Capturing photo")
 
-        // Non-throwing since 0.9.0; failures surface as StreamError.photoCaptureFailed
-        // on the error publisher, which setupStreamListeners already routes to errorMessage.
+        // Non-throwing since 0.9.0; failures surface as StreamError.photoCaptureFailed (after 10 s
+        // since 1.1) on the error publisher, which setupStreamListeners routes to errorMessage.
         if !stream.capturePhoto(format: .jpeg) {
             errorMessage = "Failed to start photo capture"
-            print("[GlassesManager] capturePhoto returned false")
+            OCLog.error(.glasses, "capturePhoto returned false")
         }
+    }
+
+    // MARK: - Problems (OpenVision OC)
+
+    /// Logs and counts a problem; with `show`, puts its message on screen as errorMessage.
+    private func report(_ problem: GlassesProblem, while doing: String, show: Bool = true) {
+        OCLog.count(problem: problem.kind)
+        OCLog.error(.glasses, "Problem while \(doing, privacy: .public): \(problem.kind, privacy: .public)")
+        if problem.isTerminal {
+            block(problem)
+        } else if show {
+            errorMessage = problem.message
+        }
+    }
+
+    /// Stops session attempts until relaunch (toolkit 1.1's insufficientSDKVersion is terminal).
+    private func block(_ problem: GlassesProblem) {
+        guard blockingProblem == nil else { return }
+        blockingProblem = problem
+        errorMessage = problem.message
+        OCLog.error(.glasses, "Glasses blocked until relaunch: \(problem.kind, privacy: .public)")
     }
 
     // MARK: - Private Methods
@@ -300,13 +452,13 @@ final class GlassesManager: ObservableObject {
         registrationTask = Task {
             for await state in wearables.registrationStateStream() {
                 await MainActor.run {
+                    self.registrationState = state
                     if case .registered = state {
                         self.isRegistered = true
-                        print("[GlassesManager] Registration state: registered")
                     } else {
                         self.isRegistered = false
-                        print("[GlassesManager] Registration state: \(state)")
                     }
+                    OCLog.info(.glasses, "Registration state: \(state.logName, privacy: .public)")
                 }
             }
         }
@@ -318,10 +470,38 @@ final class GlassesManager: ObservableObject {
                 await MainActor.run {
                     self.connectedDeviceCount = devices.count
                     self.connectedDevice = devices.first
-                    print("[GlassesManager] Devices updated: \(devices.count) connected")
+                    self.stateMonitor.watch(devices.first.flatMap { self.wearables.deviceForIdentifier($0) })
+                    OCLog.info(.glasses, "Devices updated: \(devices.count) connected")
                 }
             }
         }
+    }
+
+    /// OpenVision OC: the session's state and errors for its whole life, not only its start.
+    private func setupSessionListeners(_ session: DeviceSession) {
+        sessionStateToken = session.statePublisher.listen { [weak self] state in
+            Task { @MainActor in
+                self?.sessionState = state
+                OCLog.info(.glasses, "Device session state: \(state.description, privacy: .public)")
+            }
+        }
+        sessionErrorToken = session.errorPublisher.listen { [weak self] error in
+            Task { @MainActor in
+                guard let self else { return }
+                let problem = GlassesProblem(error)
+                OCLog.error(.glasses, "Device session error: \(error: error)")
+                // Kinds without a message of their own, such as sessionAlreadyStopped after a stop, stay
+                // in Diagnostics instead of an alert.
+                let active = UIApplication.shared.applicationState == .active
+                self.report(problem, while: "running the device session", show: active && !problem.isOther)
+            }
+        }
+    }
+
+    private func cleanupSessionListeners() {
+        sessionStateToken = nil
+        sessionErrorToken = nil
+        sessionState = nil
     }
 
     private func setupStreamListeners(stream: MWDATCamera.Stream) {
@@ -359,7 +539,8 @@ final class GlassesManager: ObservableObject {
                 let data = photoData.data
                 self?.lastPhotoData = data
                 self?.onPhotoCaptured?(data)
-                print("[GlassesManager] Photo captured: \(data.count) bytes")
+                OCLog.count(.photosCaptured)
+                OCLog.info(.glasses, "Photo captured: \(data.count) bytes")
             }
         }
 
@@ -370,32 +551,33 @@ final class GlassesManager: ObservableObject {
                 // (screen lock, app switch) and the SDK reports that as a scary-sounding
                 // error ("Critical error, the stream should end" — issue #55). Only alert
                 // for errors that happen while the user is actually looking at the app.
-                if UIApplication.shared.applicationState == .active {
-                    self?.errorMessage = error.localizedDescription
-                }
-                print("[GlassesManager] Stream error: \(error)")
+                OCLog.count(.streamErrors)
+                self?.report(GlassesProblem(error), while: "streaming",
+                             show: UIApplication.shared.applicationState == .active)
             }
         }
     }
 
     /// TEMP DIAGNOSTIC (issue #55 follow-up): the DAT SDK logs its teardown reasons via OSLog,
     /// which `devicectl --console` can't see. The app CAN read its own process's entries, so on
-    /// session failure dump every non-Apple subsystem line from the last `seconds` to stdout.
+    /// session failure dump every non-Apple subsystem line from the last `seconds`.
+    /// OpenVision OC: to os.Logger only, private, as debug lines; not to the exported file.
     private func dumpSDKLogs(since seconds: TimeInterval) {
         do {
             let store = try OSLogStore(scope: .currentProcessIdentifier)
             let position = store.position(date: Date().addingTimeInterval(-seconds))
             let entries = try store.getEntries(at: position)
-            print("[GlassesManager] ===== SDK log dump (last \(Int(seconds))s) =====")
+            var count = 0
             for entry in entries {
                 guard let log = entry as? OSLogEntryLog else { continue }
                 let sub = log.subsystem
-                guard !sub.isEmpty, !sub.hasPrefix("com.apple") else { continue }
-                print("[SDKLOG] \(sub)/\(log.category) [\(log.level.rawValue)] \(log.composedMessage)")
+                guard !sub.isEmpty, !sub.hasPrefix("com.apple"), sub != OCLog.subsystem else { continue }
+                OCLog.debug(.glasses, "[SDKLOG] \(sub, privacy: .public)/\(log.category, privacy: .public) \(log.composedMessage, privacy: .private)")
+                count += 1
             }
-            print("[GlassesManager] ===== end SDK log dump =====")
+            OCLog.info(.glasses, "SDK log dump: \(count) lines from the last \(Int(seconds)) s, in the device log")
         } catch {
-            print("[GlassesManager] OSLogStore dump failed: \(error)")
+            OCLog.error(.glasses, "OSLogStore dump failed: \(error: error)")
         }
     }
 

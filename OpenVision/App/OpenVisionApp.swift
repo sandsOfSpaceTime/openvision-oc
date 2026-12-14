@@ -2,7 +2,6 @@
 // App entry point with URL scheme handling for Meta AI registration
 
 import SwiftUI
-import MWDATCore
 
 @main
 struct OpenVisionApp: App {
@@ -30,12 +29,7 @@ struct OpenVisionApp: App {
         GemmaLocalService.bootstrapModelStore()
 
         // Initialize Meta Wearables SDK
-        do {
-            try Wearables.configure()
-            print("[OpenVisionApp] Wearables SDK configured")
-        } catch {
-            print("[OpenVisionApp] Failed to configure Wearables SDK: \(error)")
-        }
+        GlassesManager.configure() // OpenVision OC: also Diagnostics and the UI tests' mock glasses
         print("[OpenVisionApp] Initialized")
     }
 
@@ -54,6 +48,7 @@ struct OpenVisionApp: App {
                 }
             }
             .preferredColorScheme(.dark)
+            .glassesRegistrationRequest() // OpenVision OC: registration started in Meta AI
             .task {
                 // Telemetry settings persist, but the sink lives in memory — without this a
                 // relaunch (or a jetsam kill during a model switch) silently stopped pushing.
@@ -69,15 +64,6 @@ struct OpenVisionApp: App {
 
     /// Handle URL callback from Meta AI app for glasses registration
     private func handleURL(_ url: URL) {
-        print("[OpenVisionApp] Received URL: \(url)")
-
-        Task {
-            do {
-                _ = try await Wearables.shared.handleUrl(url)
-                print("[OpenVisionApp] URL handled successfully")
-            } catch {
-                print("[OpenVisionApp] Error handling URL: \(error)")
-            }
-        }
+        GlassesManager.shared.handleURL(url) // OpenVision OC: Meta AI's links only, logged privately
     }
 }

@@ -10,8 +10,9 @@
 # project.yml, so not in the app's package graph), .openclaw-version, contract.yml, and this
 # script and its test, which contract.yml runs. And for testflight.yml and its scripts, which run
 # only on main and which ci.yml doesn't use (decision 67). Two exceptions still run it:
-#   - any file under OpenVision/ or OpenVisionTests/, Markdown included: XcodeGen lists every file
-#     there in the generated project, so adding or removing one makes the committed project stale;
+#   - any file under OpenVision/, OpenVisionTests/ or OpenVisionUITests/, Markdown included: XcodeGen
+#     lists every file there in the generated project, so adding or removing one makes the
+#     committed project stale;
 #   - OVCore's manifests and Package.resolved: OVCore's dependencies are part of the app's package
 #     graph, so changing them can leave the app's Package.resolved stale or unresolvable.
 set -euo pipefail
@@ -20,7 +21,7 @@ needed=()
 while IFS= read -r path || [ -n "$path" ]; do
   case "$path" in
     "") ;;
-    OpenVision/* | OpenVisionTests/*) needed+=("$path") ;;
+    OpenVision/* | OpenVisionTests/* | OpenVisionUITests/*) needed+=("$path") ;;
     Packages/OVCore/Package*.swift | Packages/OVCore/Package.resolved) needed+=("$path") ;;
     docs/* | Packages/OVCore/* | *.md | *.markdown) ;;
     Tools/gateway-probe/* | .openclaw-version | .github/workflows/contract.yml) ;;

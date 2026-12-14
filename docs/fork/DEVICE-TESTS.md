@@ -30,9 +30,14 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | D19 | Battery | One hour of Pocket mode from full charge | Phone and glasses percentage used, recorded in section 14 |
 | D20 | Forget everything | Tap it and reopen the app | First-run screen and pairing needed; then remove the old device on the VPS |
 | D21 | Stop word (from session 3.2) | Ask for a long answer and say "Hey Jarvis, stop" while it plays; ask something slow and say "Hey Jarvis, please stop" before the answer starts; say "stop" alone while armed | Both times playback stops or never starts, and the run shows as aborted in the chat; no "stop" message appears in the chat, and "Agent was aborted" is never spoken; "stop" alone while armed does nothing |
+| D22 | Register in Developer Mode (from session 1.3) | Developer Mode on in Meta AI (Settings → App Info, tap the version 5 times); in the app, Settings → Glasses → Register App, approve in Meta AI | Back in the app, Glasses shows "Registered" and 1 connected device. If it shows "Meta didn't let this app register", follow the steps in the message |
+| D23 | Registration started in Meta AI (from session 1.3) | Unregister in the app, then start the connection from Meta AI's list of apps | The app opens with "Connect your glasses?"; Connect registers it, and Not now returns to Meta AI without registering |
+| D24 | Glasses state (from session 1.3) | Settings → Diagnostics with the glasses on, then fold them, then take them off | Diagnostics shows the battery, "worn", "open" and "connected", then "folded", then "not worn", within a few seconds of each change |
+| D25 | A second photo in a row (from session 1.3) | "Hey Jarvis, what am I looking at?", then the same again as soon as the first answer ends | Both answers describe the scene; no "Couldn't take a photo" message |
+| D26 | Diagnostics export (from session 1.3) | Settings → Diagnostics → Export, save to Files, open the file | A text file named `OpenVisionOC-diagnostics-…txt`: build, glasses, connection and counters, then the log. No transcript, URL, tailnet name or device id in it |
 
 ## Run log
 
 | Build | Date | Tests run | Result | Notes |
 | --- | --- | --- | --- | --- |
-| — | — | — | — | No installable build yet: TestFlight uploads start in session 1.2 |
+| 1.10 | 2026-12-11 | D1 | Pass | The first TestFlight build (session 1.2, toolkit 0.9.0): About shows the version, build number and commit |

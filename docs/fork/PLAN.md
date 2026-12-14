@@ -88,8 +88,8 @@ The only required spend is the Apple Developer Program, about ₹8,700 a year. E
 | Apple Developer Program, individual | TestFlight, signing certificates, App Store Connect API keys. A free Apple ID cannot use TestFlight and its installs expire after 7 days | 99 USD a year; Indian developers report paying ₹8,700 ([forum](https://developer.apple.com/forums/thread/816656)) | Membership shows Active in the Apple Developer app |
 | App Store Connect app record | TestFlight needs an app to attach builds to | Free | The app appears in App Store Connect → Apps with your bundle id, e.g. `io.github.<your GitHub handle>.openvision.oc` |
 | App Store Connect API key (Admin role) | Lets CI sign and upload without a Mac. Make it a Team key with the Admin role (the Account Holder may first have to request API access), and store the .p8 safely: it downloads only once | Free | You hold the `.p8` file, key id and issuer id |
-| Meta Wearables Developer Center app | Gives the app id and client token the toolkit needs; registers your Apple Team ID and permissions | Free | Dashboard shows App ID and a client token in `AR\|<app id>\|<hash>` form; camera access is on |
-| Developer Mode in the Meta AI app | Lets your unpublished app register with your glasses | Free | Meta AI → Settings → About: tap the version 5 times, then turn it on |
+| Meta Wearables Developer Center account | Unlocks Developer Mode once the Meta account your glasses use is connected to it. A project there, needed only to leave Developer Mode, registers the app's bundle id, your Apple Team ID and permissions, and gives the app id and client token | Free | Team → Members shows your row Connected; later, a project's dashboard shows the App ID and a client token in `AR\|<app id>\|<hash>` form |
+| Developer Mode in the Meta AI app | Lets your unpublished app register with your glasses | Free | Meta AI → Settings → App Info: tap the version 5 times, then turn it on |
 | GitHub account with your fork | Code, CI on macOS runners | Free for a public repo | The fork exists and Actions is enabled |
 | Tailscale on the iPhone and the VPS | The only network path to OpenClaw | Free personal plan | Both show Connected in the Tailscale admin console |
 
@@ -678,7 +678,7 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). With the account active, 1.2 and 1.3 come next, then 2.3.
+Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). 1.2 is done; 1.3 comes next, then 2.3.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
@@ -691,11 +691,13 @@ Twelve Claude Code sessions in five phases, plus one optional session, after a p
 
 Read it top to bottom: a phase's sessions run in order, and its gate must pass before the next phase starts.
 
+**Deadline, April 2027.** App Store Connect will then refuse uploads built with the iOS 26 SDK; build 1.10's upload already warned about it (ITMS-90725). By March 2027, whichever session is current also moves `ci.yml` and `testflight.yml` to Xcode 27, and the Linux tests' Swift image with them (decision 13).
+
 **How every session runs**
 
 1. Start Claude Code in the fork's folder and paste the session's prompt. For the larger sessions (1.1, 2.2, 2.3, 3.2 and 3.3), switch Claude Code to plan mode first, so it shows its plan before editing.
 2. Claude Code reads `CLAUDE.md` and the plan sections the prompt names, works on the branch the prompt names, runs the `OVCore` tests locally, pushes, and watches CI with `gh run watch` until every check is green.
-3. It opens a pull request. You read the summary and merge; from session 1.2 on, that uploads a TestFlight build.
+3. It opens a pull request. You read the summary and merge; from session 1.2 on, that uploads a TestFlight build. Claude Code watches that run until "UPLOAD SUCCEEDED" and stops to show you any signing or App Store Connect error.
 4. You run the device tests it lists, export the diagnostics log into the fork's `diagnostics/` folder (ignored by git), and record the results in `docs/fork/DEVICE-TESTS.md`.
 5. A failed device test goes through the fix-up prompt below before the next session starts.
 
@@ -774,6 +776,7 @@ explains each change and anything you did differently from the plan.
     8. Run the commands the session gives you for the "testflight" environment and its secrets.
     9. In GitHub → Settings → Notifications → Actions, turn on email for failed workflows, so the monthly certificate check reaches you.
 - Done when: the build appears in TestFlight and installs on the iPhone, and D1 passes.
+- Status: done in PR #7, merged on 9 December 2026. The first TestFlight build, 1.10, uploaded on 11 December with cloud signing (experiment E6) and passed D1. PR #8 records the result, with SIGNING.md's fixes for Git Bash.
 
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 3, 4, 10 and 12, and
@@ -832,31 +835,48 @@ docs/fork/DECISIONS.md (E6).
 **Session 1.3 · Meta toolkit 1.1 and Diagnostics**
 
 - Goal: the app runs the current Meta toolkit and can show you what it is doing.
-- You first: in the Meta Wearables Developer Center, check the app's bundle id, Team ID and the `openvisionoc` URL scheme, and turn on Developer Mode in the Meta AI app (section 3).
+- You first:
+    1. Update the Meta AI app and the glasses' firmware, so registration isn't held up by an update prompt.
+    2. Set up the Wearables Developer Center account: signing up creates a managed Meta account at work.meta.com (use a personal email, not a work one). Then, under Team → Members, verify your identity and connect the Meta account your glasses use.
+    3. Turn on Developer Mode in the Meta AI app (section 3). Builds use the toolkit's Developer Mode values (decision 65), so no project, app id or client token is needed yet.
 - Done when (gate 1): the build installs from TestFlight, the glasses register with it, upstream's photo flow still works, and the diagnostics export opens.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 4, 8 and 10, and use the
-mwdat-ios plugin's docs for the toolkit. On a branch named s1.3-toolkit:
+Read CLAUDE.md, docs/fork/PLAN.md sections 4, 8 and 10, and decisions 58
+to 68 (the TestFlight pipeline), and use the mwdat-ios plugin's docs for
+the toolkit. On a branch named s1.3-toolkit:
 
-1. Upgrade meta-wearables-dat-ios from 0.9.0 to exactly 1.1.0, using the
-   package URL github.com/meta/meta-wearables-dat-ios. Work through every
-   row of section 8's migration table. Keep toolkit calls inside
+1. Upgrade meta-wearables-dat-ios from 0.9.0 to exactly 1.1.1 (1.1.0 plus a
+   camera-stream bitrate fix, released 8 December), using the package URL
+   github.com/meta/meta-wearables-dat-ios. Work through every row of
+   section 8's migration table, and remove MWDAT > CrashReporting from
+   Info.plist, which 1.1.0 dropped. Keep toolkit calls inside
    GlassesManager and OpenVision/OC/Glasses.
 2. Handle registration started from the Meta AI app,
-   RegistrationError.unauthorized, notRegistered and the terminal
-   insufficientSDKVersion, each with a clear message on screen.
+   RegistrationError.unauthorized, DeviceSessionError.notRegistered and the
+   terminal insufficientSDKVersion, each with a clear message on screen.
+   Registration must work in the glasses' Developer Mode, which every build
+   uses until I add META_APP_ID and META_CLIENT_TOKEN (decision 65).
 3. OpenVision/OC/Diagnostics: one os.Logger-based logger (privacy: .private
    for transcripts, URLs and ids), a size-capped redacted log on the device,
    a Diagnostics screen (connection state, audio route, counters, recent
    events), and export through the share sheet as a text file. Replace
    upstream print calls that echo message text.
-4. Link MWDATMockDevice into Debug builds only, and add a first UI test that
-   pairs mock glasses, following Meta's CameraAccess sample (--ui-testing).
-5. Update CHANGELOG.md, DECISIONS.md and DEVICE-TESTS.md.
+4. Link MWDATMockDevice into Debug builds only (check_ipa.sh already fails
+   an upload that links it), and add a first UI test that pairs mock
+   glasses, following Meta's CameraAccess sample (--ui-testing).
+5. The simulator test that crashed with signal abrt on main (PR #8's
+   description names it): find out why and fix it, or skip it with the
+   reason in DECISIONS.md.
+6. keychain.sh's import error still says the Mac can't read OpenSSL 3's
+   default .p12. macOS 15 and later read it, so correct the message to
+   match SIGNING.md (PR #8).
+7. Update CHANGELOG.md, DECISIONS.md and DEVICE-TESTS.md.
 
-Push, watch CI until green and open a PR. After I merge, tell me exactly how
-to register the glasses with the new build and what to check.
+Push, watch CI until green and open a PR. After I merge, watch the
+TestFlight run until "UPLOAD SUCCEEDED"; if signing fails or App Store
+Connect refuses the build, show me the error and stop. Then tell me exactly
+how to register the glasses with the new build and what to check.
 ```
 
 **Phase 2 · OpenClaw connection**

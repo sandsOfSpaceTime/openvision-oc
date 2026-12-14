@@ -71,8 +71,9 @@ fabric.properties
 .claude/
 
 # OpenVision OC
-# Exported diagnostics logs stay on your machine (docs/fork/PLAN.md section 13).
-diagnostics/
+# Exported diagnostics logs stay on your machine (docs/fork/PLAN.md section 13). Anchored to the
+# root: git ignores case on Windows and macOS, so "diagnostics/" also matched OpenVision/OC/Diagnostics/.
+/diagnostics/
 # Signing material belongs in the testflight environment's secrets, never in the repo
 # (docs/fork/SIGNING.md).
 *.p8

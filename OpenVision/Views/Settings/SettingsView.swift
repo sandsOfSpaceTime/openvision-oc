@@ -83,6 +83,16 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    .accessibilityIdentifier("settings.glasses") // OpenVision OC: UI tests
+
+                    // OpenVision OC: connection state, counters, recent events and Export
+                    // (OpenVision/OC/Diagnostics).
+                    NavigationLink {
+                        DiagnosticsView()
+                    } label: {
+                        Label("Diagnostics", systemImage: "stethoscope")
+                    }
+                    .accessibilityIdentifier("settings.diagnostics")
                 } header: {
                     Text("Hardware")
                 }
