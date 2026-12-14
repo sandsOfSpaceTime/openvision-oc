@@ -126,10 +126,15 @@ final class PairingFlow: ObservableObject {
 
     /// Why a connect failed, as far as its close code tells.
     static func trouble(_ closed: GatewaySocketClosed) -> String {
-        if closed.code == GatewayCloseCode.policyViolation, closed.reason.contains("ingress") {
+        let isIngress = closed.code == GatewayCloseCode.policyViolation && closed.reason.contains("ingress")
+        if isIngress || closed.refusedStatus == 403 {
             // Decision 49: without it the gateway can't tell who connects through Serve.
             return "The gateway doesn't trust Tailscale Serve's address yet. "
-                + "Add it to gateway.trustedProxies on the VPS."
+                + "Add it to gateway.trustedProxies on the VPS. Trying again."
+        }
+        if let status = closed.refusedStatus {
+            return "The gateway's address answered with an error (HTTP \(status)). "
+                + "Check that OpenClaw is running. Trying again."
         }
         switch closed.code {
         case GatewaySocketClosed.abnormalClosure:

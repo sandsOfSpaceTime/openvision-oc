@@ -289,10 +289,15 @@ final class GatewayService: ObservableObject {
             }
             replies.send(reply)
         case .closed(let code, let reason):
-            OCLog.info(.gateway, "Closed with \(code) (\(reason, privacy: .private))")
+            let closed = GatewaySocketClosed(code: code, reason: reason)
+            if let status = closed.refusedStatus {
+                OCLog.info(.gateway, "Refused with HTTP \(status)")
+            } else {
+                OCLog.info(.gateway, "Closed with \(code) (\(reason, privacy: .private))")
+            }
             OCLog.count(closeCode: code)
             if code != GatewayCloseCode.normal {
-                lastClose = GatewaySocketClosed(code: code, reason: reason)
+                lastClose = closed
                 if case .connected = state {
                     lostConnection = true
                 }

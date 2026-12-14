@@ -14,7 +14,7 @@ follow from `[Unreleased]` on.
 
 #### Added
 - The app pairs with your OpenClaw gateway and then uses its own revocable device token, protocol v4. Settings → AI Backend → OpenClaw Settings has the Serve URL (`wss://` only), Pair, the connection, the shortened device id, "Set" or "Not set" for each secret, the chat session (default `agent:main:glasses`) and Forget everything
-- The pairing sheet: the address and the shared token, then the request to approve with its `openclaw devices approve` command to copy, and a stop when the request expired or was replaced. The shared token is never stored (decision 90)
+- The pairing sheet: the address and the shared token, then the request to approve with its `openclaw devices approve` command to copy, and a stop when the request expired or was replaced. The shared token is never stored (decision 90). When the gateway refuses Tailscale Serve's address, or isn't running, the sheet says so
 - A Chat tab: typed chat with your agent, streaming, with Stop, typed stop words, and Send again after a failure (decision 85)
 - `OpenVision/OC/Security/SecretStore.swift`, the only Keychain code; every item is "after first unlock, this device only" (decision 82)
 - `GatewayService`: connected while the app is open and paired, reconnects when the app or the network returns, and sends a turn again with the same key after a drop (decision 84). The device token only goes back to the gateway that issued it (decision 83)

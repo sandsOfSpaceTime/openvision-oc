@@ -111,7 +111,7 @@ The commands below use `$OC` for your OpenClaw container's name. Set it once in 
 | Token auth on the gateway | Used once, for pairing | `docker exec "$OC" openclaw config get gateway.auth.mode` prints `token` |
 | Gateway port published on loopback only | Tailscale Serve on the host proxies to it; nothing else should reach it | `p=$(docker port "$OC" 18789 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| (echo "$p" \| grep -q '^127.0.0.1:' && echo "loopback only" \|\| echo "all interfaces")` |
 | A Tailscale Serve HTTPS route to the gateway, e.g. port 18443 | Gives the phone a `wss://` URL inside your tailnet | `tailscale serve status --json \| grep -q '"18443"' && echo "route present" \|\| echo "no route"` |
-| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway closes every connection that comes through Serve (decision 49) | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
+| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway refuses every connection that comes through Serve (decision 49) | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
 | A vision model for images (`agents.defaults.imageModel`) | Photos from the glasses need a model that can see | `docker exec "$OC" openclaw config get agents.defaults.imageModel` is not empty |
 | The ops dashboard MCP server connected | Dashboard voice commands go through OpenClaw's existing tools | `docker exec "$OC" openclaw mcp status` lists it as healthy |
 
@@ -296,7 +296,7 @@ v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>
 
 **First pairing (one time)**
 
-1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only. Serve's address must be in `gateway.trustedProxies` (section 3), or the gateway closes the connection.
+1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only. Serve's address must be in `gateway.trustedProxies` (section 3), or the gateway refuses the connection.
 2. The gateway answers `PAIRING_REQUIRED` with a request id, and the app shows it on a waiting screen. While that screen is open in the foreground, the app tries again every few seconds; a repeat connect from the same device keeps the same request and restarts its 5-minute expiry. If the request id changes, the earlier request expired or was rejected: the screen stops trying and says a new request is waiting. Waiting connects don't count toward the gateway's lockout for failed logins (decision 50).
 3. On the VPS, approve that exact request: `docker exec "$OC" openclaw devices list`, then `docker exec "$OC" openclaw devices approve <requestId>`.
 4. The app reconnects, stores the device token in the Keychain and wipes the shared token from memory. From then on it connects with only the device token, in `auth.deviceToken`.

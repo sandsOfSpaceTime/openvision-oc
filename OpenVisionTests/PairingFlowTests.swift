@@ -158,6 +158,9 @@ final class PairingFlowTests: XCTestCase {
     func testWhyItCantConnect() {
         let ingress = GatewaySocketClosed(code: 1008, reason: "gateway ingress attribution required")
         XCTAssertTrue(PairingFlow.trouble(ingress).contains("gateway.trustedProxies"))
+        let untrusted = GatewaySocketClosed.upgradeRefused(status: 403)
+        XCTAssertEqual(PairingFlow.trouble(untrusted), PairingFlow.trouble(ingress))
+        XCTAssertTrue(PairingFlow.trouble(.upgradeRefused(status: 502)).contains("OpenClaw is running"))
         let offline = GatewaySocketClosed(code: GatewaySocketClosed.abnormalClosure, reason: "")
         XCTAssertTrue(PairingFlow.trouble(offline).contains("Tailscale"))
         let other = PairingFlow.trouble(GatewaySocketClosed(code: 1012, reason: "secret detail"))

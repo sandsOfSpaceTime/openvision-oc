@@ -96,10 +96,19 @@ final class URLSessionGatewaySocket: GatewaySocket, @unchecked Sendable {
         }
     }
 
-    /// The close the task saw; 1006 when it dropped without a close frame.
     private func closed() -> GatewaySocketClosed {
-        let code = task.closeCode.rawValue
-        let reason = task.closeReason.flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
-        return GatewaySocketClosed(code: code == 0 ? GatewaySocketClosed.abnormalClosure : code, reason: reason)
+        Self.closed(code: task.closeCode.rawValue, reason: task.closeReason, response: task.response)
+    }
+
+    /// The close a task saw. Without a close frame it's 1006, with the HTTP status when the answer
+    /// to the upgrade wasn't 101.
+    static func closed(code: Int, reason: Data?, response: URLResponse?) -> GatewaySocketClosed {
+        guard code == 0 else {
+            return GatewaySocketClosed(code: code, reason: reason.flatMap { String(bytes: $0, encoding: .utf8) } ?? "")
+        }
+        if let status = (response as? HTTPURLResponse)?.statusCode, status != 101 {
+            return .upgradeRefused(status: status)
+        }
+        return GatewaySocketClosed(code: GatewaySocketClosed.abnormalClosure, reason: "")
     }
 }
