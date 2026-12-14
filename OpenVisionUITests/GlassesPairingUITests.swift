@@ -9,8 +9,7 @@ import MWDATMockDeviceTestClient
 import XCTest
 
 @MainActor
-final class GlassesPairingUITests: XCTestCase {
-    private let app = XCUIApplication()
+final class GlassesPairingUITests: OpenVisionUITestCase {
     private let portFile = NSTemporaryDirectory() + "mwdat_test_server_port_\(UUID().uuidString).txt"
     private var client: MockDeviceTestClient?
     private var glasses: MockDeviceTestGlasses?
@@ -64,58 +63,5 @@ final class GlassesPairingUITests: XCTestCase {
         let devices = await waitForLabel(element("diagnostics.devices"), timeout: 10) { $0 == "1" }
         XCTAssertTrue(devices, "Diagnostics shows one device")
         XCTAssertTrue(element("diagnostics.export").waitForExistence(timeout: 5), "Export is there")
-    }
-
-    // MARK: - Helpers
-
-    private func element(_ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-    }
-
-    private func tap(_ identifier: String, timeout: TimeInterval = 15) {
-        let target = element(identifier)
-        XCTAssertTrue(target.waitForExistence(timeout: timeout), "\(identifier) should appear")
-        dismissSystemAlerts()
-        target.tap()
-    }
-
-    private func openSettings() {
-        let tab = app.tabBars.buttons["Settings"]
-        if tab.waitForExistence(timeout: 15) {
-            tab.tap()
-        } else {
-            app.buttons["Settings"].firstMatch.tap()
-        }
-    }
-
-    private func goBack() {
-        let back = app.navigationBars.buttons["Settings"]
-        if back.exists {
-            back.tap()
-        } else {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-        }
-    }
-
-    private func waitForLabel(_ target: XCUIElement, timeout: TimeInterval, _ matches: (String) -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if target.exists, matches(target.label) { return true }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-        return false
-    }
-
-    /// The app asks for speech, microphone, notification and location access at launch; decline
-    /// whatever system alert is up, so it doesn't cover the screen.
-    private func dismissSystemAlerts() {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for _ in 0..<6 {
-            let alert = springboard.alerts.firstMatch
-            guard alert.waitForExistence(timeout: 2) else { return }
-            let choices = ["Don’t Allow", "Don't Allow", "Not Now", "OK", "Allow"]
-            guard let choice = choices.first(where: { alert.buttons[$0].exists }) else { return }
-            alert.buttons[choice].tap()
-        }
     }
 }

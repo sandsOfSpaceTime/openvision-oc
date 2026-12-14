@@ -76,6 +76,11 @@ enum OCLog {
     static func count(problem kind: String) {
         store.count("Glasses problem: \(kind)")
     }
+
+    /// One counter per WebSocket close code, such as "OpenClaw closes with 1006".
+    static func count(closeCode: Int) {
+        store.count("OpenClaw closes with \(closeCode)")
+    }
 }
 
 /// The counters Diagnostics shows, since launch.
@@ -88,4 +93,13 @@ enum DiagnosticsCounter: String {
     case photosCaptured = "Photos from the glasses"
     case streamErrors = "Stream errors"
     case audioRouteChanges = "Audio route changes"
+    case gatewayConnects = "OpenClaw connections"
+    /// Connections made after one was lost.
+    case gatewayReconnects = "OpenClaw reconnections"
+    case turnsResent = "OpenClaw turns sent again"
+    case pairingStarted = "Pairing: started"
+    case pairingWaiting = "Pairing: waited for approval"
+    case pairingReplaced = "Pairing: request replaced"
+    case pairingDone = "Pairing: paired"
+    case pairingFailed = "Pairing: refused"
 }

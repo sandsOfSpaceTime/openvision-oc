@@ -35,6 +35,8 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | D24 | Glasses state (from session 1.3) | Settings → Diagnostics with the glasses on, then fold them, then take them off | Diagnostics shows the battery, "worn", "open" and "connected", then "folded", then "not worn", within a few seconds of each change |
 | D25 | Glasses camera, twice (from session 1.3) | Settings → Glasses: Start Camera Stream, Capture Photo, Stop Camera Stream, then Start Camera Stream and Stop Camera Stream again | Streaming shows Active and the glasses' camera light comes on both times; Diagnostics shows 2 glasses sessions started and none that didn't start. Note whether Capture Photo gave a photo (Photos from the glasses: 1) or "Couldn't take a photo", for session 4.1 |
 | D26 | Diagnostics export (from session 1.3) | Settings → Diagnostics → Export, save to Files, open the file | A text file named `OpenVisionOC-diagnostics-…txt`: build, glasses, connection and counters, then the log. No transcript, URL, tailnet name or device id in it |
+| D27 | Leave during a reply (from session 2.3) | In Chat, ask for a long answer, go to the Home Screen while it streams, wait 10 s and come back | The reply continues or is complete, once, and Chat shows no second copy |
+| D28 | Stop a reply (from session 2.3) | In Chat, ask for a long answer and tap Stop; ask again and send "stop" | Both replies end as "Stopped", and the next question is answered |
 
 ## Run log
 

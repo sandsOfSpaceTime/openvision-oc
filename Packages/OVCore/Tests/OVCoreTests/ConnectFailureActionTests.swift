@@ -147,4 +147,11 @@ struct ConnectFailureActionTests {
         let unknown = try Self.error(code: "SOMETHING_NEW", retryAfterMs: 45_000)
         #expect(ConnectFailureAction(error: unknown) == .retry(retryAfterMs: 45_000))
     }
+
+    @Test("Every stop reason has its own sentence")
+    func stopReasonMessages() {
+        let messages = ConnectStopReason.allCases.map(\.spokenMessage)
+        #expect(Set(messages).count == messages.count)
+        #expect(messages.allSatisfy { $0.hasSuffix(".") })
+    }
 }

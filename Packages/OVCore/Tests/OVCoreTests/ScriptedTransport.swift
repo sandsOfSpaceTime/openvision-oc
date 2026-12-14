@@ -5,7 +5,7 @@
 // see THIRD_PARTY_NOTICES.md): tests await what the client does instead of sleeping.
 
 import Foundation
-@testable import OVCore
+import OVCore
 import Synchronization
 
 /// Opens `ScriptedSocket`s.

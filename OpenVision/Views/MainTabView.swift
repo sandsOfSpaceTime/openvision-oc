@@ -18,6 +18,7 @@ struct MainTabView: View {
 
     enum Tab: String, CaseIterable {
         case voice = "Voice"
+        case chat = "Chat" // OpenVision OC: typed chat with OpenClaw
         case meetings = "Meetings"
         case history = "History"
         case settings = "Settings"
@@ -25,6 +26,7 @@ struct MainTabView: View {
         var icon: String {
             switch self {
             case .voice: return "waveform.circle.fill"
+            case .chat: return "bubble.left.and.bubble.right.fill"
             case .meetings: return "note.text"
             case .history: return "clock.fill"
             case .settings: return "gearshape.fill"
@@ -34,6 +36,7 @@ struct MainTabView: View {
         var selectedIcon: String {
             switch self {
             case .voice: return "waveform.circle.fill"
+            case .chat: return "bubble.left.and.bubble.right.fill"
             case .meetings: return "note.text"
             case .history: return "clock.fill"
             case .settings: return "gearshape.fill"
@@ -51,6 +54,13 @@ struct MainTabView: View {
                     Label(Tab.voice.rawValue, systemImage: Tab.voice.icon)
                 }
                 .tag(Tab.voice)
+
+            // OpenVision OC: Chat Tab (OpenVision/OC/Gateway/GatewayChatView.swift)
+            GatewayChatView()
+                .tabItem {
+                    Label(Tab.chat.rawValue, systemImage: Tab.chat.icon)
+                }
+                .tag(Tab.chat)
 
             // Meetings Tab
             MeetingsView()

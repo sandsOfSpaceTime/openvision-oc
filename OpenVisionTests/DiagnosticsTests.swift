@@ -80,6 +80,7 @@ final class DiagnosticsTests: XCTestCase {
         let snapshot = DiagnosticsSnapshot(
             build: "2.14.0 (1.0)", registration: "registered", devices: 1, session: "started",
             streaming: false, glassesState: nil, blockingProblem: nil, connection: "connected",
+            paired: true,
             audioRoute: "in MicrophoneBuiltIn, out Speaker",
             counters: [.init(name: DiagnosticsCounter.photosCaptured.rawValue, value: 2)]
         )

@@ -518,7 +518,7 @@ Fork upstream and keep the fork easy to rebase: new code goes in its own folders
 
 - Fork `rayl15/OpenVision` to your account as `openvision-oc` (public, see section 4). Keep a `upstream-main` branch that mirrors upstream; `main` is the fork.
 - Once a month, merge upstream into `main` on a branch, run CI and the device checklist, then merge.
-- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `AudioSessionManager.swift` (preferred input), `Info.plist`, `project.yml`, `AppSettings.swift`, and the settings views. Anything else stays untouched.
+- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `AudioSessionManager.swift` (preferred input), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), and `MainTabView.swift` (the Chat tab only, decision 85). Anything else stays untouched.
 - Offer upstream a pull request with device-identity pairing and protocol v4 once it works on your device.
 
 **Layout of new code**
@@ -529,6 +529,7 @@ OpenVision/OC/                    all new app code for the fork
     DeviceKeyStore.swift          the device key and device token, in SecretStore
     GatewayService.swift          runs OVCore's GatewayClient: network changes, app lifecycle
     PairingFlow.swift             first pairing and its UI states
+    GatewayChat.swift             the Chat tab's typed chat
   Voice/
     PocketModeController.swift    drives the state machine in section 7
     OnDeviceRecognizer.swift      SpeechAnalyzer, with the older recognizer as fallback
@@ -538,6 +539,7 @@ OpenVision/OC/                    all new app code for the fork
     GlassesStateMonitor.swift     battery, worn, thermal
   Diagnostics/                    redacted rolling log, export, counters
   Security/SecretStore.swift      the only code that touches the Keychain
+  Security/ForgetEverything.swift deletes every secret and all local history
 Packages/OVCore/                  pure Swift, no Apple-only frameworks
   Sources/OVCore/                 signing, protocol models, chat-stream reducer,
                                   gateway client (an actor) and its WebSocket

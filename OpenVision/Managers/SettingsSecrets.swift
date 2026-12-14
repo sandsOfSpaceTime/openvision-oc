@@ -7,7 +7,6 @@
 // moves them here and the next save blanks them in the file.
 
 import Foundation
-import Security
 
 enum SettingsSecrets {
 
@@ -59,28 +58,18 @@ enum SettingsSecrets {
 
     // MARK: - Keychain
 
-    private static let service = (Bundle.main.bundleIdentifier ?? "openvision") + ".settings"
-
-    private static func baseQuery(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account]
-    }
+    /// OpenVision OC: SecretStore is the only Keychain code (decision 82). Pasted API keys are now
+    /// "this device only" too, so they no longer travel in a backup.
+    private static let store = SecretStore(.settings)
 
     static func read(_ account: String) -> Stored {
-        var query = baseQuery(account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        switch status {
-        case errSecSuccess:
-            guard let data = result as? Data, let value = String(data: data, encoding: .utf8) else { return .none }
-            return value.isEmpty ? .none : .value(value)
-        case errSecItemNotFound:
+        switch store.read(account) {
+        case .value(let data):
+            guard let value = String(data: data, encoding: .utf8), !value.isEmpty else { return .none }
+            return .value(value)
+        case .none:
             return .none
-        default:
-            NSLog("[Secrets] keychain read for %@ failed: %d", account, status)
+        case .unreadable:
             return .unreadable
         }
     }
@@ -88,22 +77,6 @@ enum SettingsSecrets {
     /// Store `value`, or delete the item when it's empty. Returns whether the Keychain took it.
     @discardableResult
     static func write(_ value: String, account: String) -> Bool {
-        if value.isEmpty {
-            let status = SecItemDelete(baseQuery(account) as CFDictionary)
-            return status == errSecSuccess || status == errSecItemNotFound
-        }
-        // Accessible after first unlock, so replies still work in a pocket. Not "this device only"
-        // (unlike the sign-in tokens): pasted API keys travel with an encrypted backup or Quick
-        // Start to a new phone, as they did when they lived in settings.json.
-        let attributes: [String: Any] = [
-            kSecValueData as String: Data(value.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-        ]
-        var status = SecItemUpdate(baseQuery(account) as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(baseQuery(account).merging(attributes) { $1 } as CFDictionary, nil)
-        }
-        if status != errSecSuccess { NSLog("[Secrets] keychain save failed for %@: %d", account, status) }
-        return status == errSecSuccess
+        value.isEmpty ? store.delete(account) : store.write(Data(value.utf8), account: account)
     }
 }

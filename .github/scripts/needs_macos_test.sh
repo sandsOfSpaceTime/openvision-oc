@@ -26,7 +26,7 @@ check() {
 check false "Markdown at the root" $'README.md\n'
 check false "Markdown anywhere" $'Some/Dir/notes.markdown\n'
 check false "docs/" $'docs/fork/PLAN.md\ndocs/images/diagram.png\n'
-check false "OVCore sources and tests" $'Packages/OVCore/Sources/OVCore/GatewayClient.swift\nPackages/OVCore/Tests/OVCoreTests/TestClock.swift\n'
+check false "OVCore's own tests" $'Packages/OVCore/Tests/OVCoreTests/GatewayClientTests.swift\nPackages/OVCore/Tests/OVCoreTests/ClientHarness.swift\n'
 check false "OVCore test vectors" $'Packages/OVCore/Tests/Vectors/frames/hello-ok.json\n'
 check false "a path with a space" $'docs/My Notes.txt\n'
 
@@ -57,7 +57,15 @@ check false ".openclaw-version" $'.openclaw-version\n'
 check false "contract.yml" $'.github/workflows/contract.yml\n'
 check false "needs_macos.sh" $'.github/scripts/needs_macos.sh\n'
 check false "needs_macos_test.sh" $'.github/scripts/needs_macos_test.sh\n'
-check false "all of session 2.2" $'.openclaw-version\n.github/scripts/needs_macos.sh\n.github/scripts/needs_macos_test.sh\n.github/workflows/contract.yml\nCHANGELOG.md\nTHIRD_PARTY_NOTICES.md\ndocs/fork/DECISIONS.md\nPackages/OVCore/Sources/OVCore/GatewayClient.swift\nPackages/OVCore/Tests/Vectors/frames/chat-run.json\nTools/gateway-probe/Package.swift\nTools/gateway-probe/contract/run.sh\n'
+check false "session 2.2 without OVCore's sources" $'.openclaw-version\n.github/scripts/needs_macos.sh\n.github/scripts/needs_macos_test.sh\n.github/workflows/contract.yml\nCHANGELOG.md\nTHIRD_PARTY_NOTICES.md\ndocs/fork/DECISIONS.md\nPackages/OVCore/Tests/Vectors/frames/chat-run.json\nTools/gateway-probe/Package.swift\nTools/gateway-probe/contract/run.sh\n'
+
+# Run from session 2.3: the app links OVCore, and its tests compile four of OVCore's test files.
+check true "OVCore's sources" $'Packages/OVCore/Sources/OVCore/GatewayClient.swift\n'
+check true "OVCore's sources among its tests" $'Packages/OVCore/Tests/OVCoreTests/GatewayClientTests.swift\nPackages/OVCore/Sources/OVCore/Backoff.swift\n'
+check true "the scripted gateway" $'Packages/OVCore/Tests/OVCoreTests/ScriptedTransport.swift\n'
+check true "the test clock" $'Packages/OVCore/Tests/OVCoreTests/TestClock.swift\n'
+check true "the test frames" $'Packages/OVCore/Tests/OVCoreTests/ScriptedFrames.swift\n'
+check true "the test JSON helper" $'Packages/OVCore/Tests/OVCoreTests/JSONValue.swift\n'
 
 # Skipped from session 1.2: the TestFlight workflow and its scripts, which ci.yml doesn't use.
 check false "testflight.yml" $'.github/workflows/testflight.yml\n'
