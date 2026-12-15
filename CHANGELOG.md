@@ -10,6 +10,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 2.3 · Gateway client in the app (2026-12-14)
+
+#### Added
+- The app pairs with your OpenClaw gateway and then uses its own revocable device token, protocol v4. Settings → AI Backend → OpenClaw Settings has the Serve URL (`wss://` only), Pair, the connection, the shortened device id, "Set" or "Not set" for each secret, the chat session (default `agent:main:glasses`) and Forget everything
+- The pairing sheet: the address and the shared token, then the request to approve with its `openclaw devices approve` command to copy, and a stop when the request expired or was replaced. The shared token is never stored (decision 90). When the gateway refuses Tailscale Serve's address, or isn't running, the sheet says so
+- A Chat tab: typed chat with your agent, streaming, with Stop, typed stop words, and Send again after a failure (decision 85)
+- `OpenVision/OC/Security/SecretStore.swift`, the only Keychain code; every item is "after first unlock, this device only" (decision 82)
+- `GatewayService`: connected while the app is open and paired, reconnects when the app or the network returns, and sends a turn again with the same key after a drop (decision 84). The device token only goes back to the gateway that issued it (decision 83)
+- "Forget everything", with a confirmation that lists what it deletes and what stays (decision 87)
+- Diagnostics: "Paired", and counters for connections, reconnections, turns sent again, each pairing step and each close code. The address, device id, session, request ids and close reasons are logged as private, and tokens and keys never
+- OVCore: `ServeURL`, `ChatSessionKey`, `ChatTranscript` and `GatewayClient.networkReturned()` (decision 89)
+- Simulator tests for `SecretStore`, the device key, pairing, the connection, the chat and what Diagnostics keeps, against OVCore's scripted gateway; and a UI test of the Chat tab and the pairing sheet on a phone that isn't paired
+- Device tests D27 and D28
+- Decisions 82 to 90
+
+#### Changed
+- `OpenClawService` keeps its interface and passes everything to `GatewayService`. It no longer speaks protocol 3 or puts the token in the URL
+- Upstream's device tools no longer fire: the app connects as an operator with read and write scopes only (decision 86)
+- Pasted API keys are "this device only", so they no longer move to a new phone in a backup (decision 82)
+- `needs_macos.sh` runs the macOS job for changes to OVCore's sources, which the app now links, and to the test files it shares (decision 88)
+
+#### Removed
+- A gateway token or an address with a token in it, saved by an earlier build, is deleted at launch (decision 90)
+
 ### Session 1.3 · Meta toolkit 1.1.1 and Diagnostics (2026-12-11)
 
 #### Added

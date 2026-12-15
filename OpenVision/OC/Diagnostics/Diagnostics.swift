@@ -1,7 +1,8 @@
 // OpenVision OC - Diagnostics.swift
 // Starts the diagnostics that run for the app's lifetime: a launch line naming the build, and audio
 // route changes, logged as port types (BluetoothHFP, Speaker) with the port names private.
-// GlassesManager.configure() calls start() from the app's init.
+// GlassesManager.configure() calls start() from the app's init. It also moves Keychain items saved by
+// an earlier build to this fork's protection class (SecretStore).
 
 import AVFoundation
 import Foundation
@@ -11,6 +12,7 @@ enum Diagnostics {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let iOS = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         OCLog.info(.app, "Launched \(BuildInfo.current, privacy: .public) on iOS \(iOS, privacy: .public)")
+        SecretStore.tightenAll()
         _ = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
         ) { note in

@@ -36,6 +36,19 @@ public struct GatewaySocketClosed: Error, Sendable, Equatable {
         self.code = code
         self.reason = reason
     }
+
+    /// The WebSocket upgrade was answered with this HTTP status instead of 101, so no socket
+    /// opened: 403 from a gateway that doesn't trust the proxy before it, 502 from a proxy whose
+    /// gateway isn't running.
+    public static func upgradeRefused(status: Int) -> GatewaySocketClosed {
+        GatewaySocketClosed(code: abnormalClosure, reason: "HTTP \(status)")
+    }
+
+    /// The HTTP status that refused the upgrade, if that is how the connect failed.
+    public var refusedStatus: Int? {
+        guard code == Self.abnormalClosure, reason.hasPrefix("HTTP ") else { return nil }
+        return Int(reason.dropFirst("HTTP ".count))
+    }
 }
 
 /// The close codes the client sends, as OpenClaw's reference client sends them.

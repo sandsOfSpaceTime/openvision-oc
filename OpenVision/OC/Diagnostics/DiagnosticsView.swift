@@ -37,6 +37,7 @@ struct DiagnosticsView: View {
 
             Section("OpenClaw") {
                 row("Connection", DiagnosticsSnapshot.connectionKind(openClaw.connectionState))
+                row("Paired", GatewayService.shared.isPaired ? "yes" : "no")
             }
 
             Section("Audio route") {
@@ -102,6 +103,7 @@ struct DiagnosticsView: View {
             glassesState: monitor.state.map { GlassesStateMonitor.summary($0) },
             blockingProblem: glasses.blockingProblem?.kind,
             connection: DiagnosticsSnapshot.connectionKind(openClaw.connectionState),
+            paired: GatewayService.shared.isPaired,
             audioRoute: route,
             counters: counters
         )
@@ -142,6 +144,7 @@ struct DiagnosticsSnapshot {
     var glassesState: String?
     var blockingProblem: String?
     var connection: String
+    var paired: Bool
     var audioRoute: String
     var counters: [Counter]
 
@@ -159,6 +162,7 @@ struct DiagnosticsSnapshot {
             "Glasses state: \(glassesState ?? "unknown")",
             "Glasses blocked: \(blockingProblem ?? "no")",
             "OpenClaw connection: \(connection)",
+            "OpenClaw paired: \(paired ? "yes" : "no")",
             "Audio route: \(audioRoute)",
             "",
             "Counters since launch:"

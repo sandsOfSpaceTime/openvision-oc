@@ -111,7 +111,7 @@ The commands below use `$OC` for your OpenClaw container's name. Set it once in 
 | Token auth on the gateway | Used once, for pairing | `docker exec "$OC" openclaw config get gateway.auth.mode` prints `token` |
 | Gateway port published on loopback only | Tailscale Serve on the host proxies to it; nothing else should reach it | `p=$(docker port "$OC" 18789 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| (echo "$p" \| grep -q '^127.0.0.1:' && echo "loopback only" \|\| echo "all interfaces")` |
 | A Tailscale Serve HTTPS route to the gateway, e.g. port 18443 | Gives the phone a `wss://` URL inside your tailnet | `tailscale serve status --json \| grep -q '"18443"' && echo "route present" \|\| echo "no route"` |
-| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway closes every connection that comes through Serve (decision 49) | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
+| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway refuses every connection that comes through Serve (decision 49) | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
 | A vision model for images (`agents.defaults.imageModel`) | Photos from the glasses need a model that can see | `docker exec "$OC" openclaw config get agents.defaults.imageModel` is not empty |
 | The ops dashboard MCP server connected | Dashboard voice commands go through OpenClaw's existing tools | `docker exec "$OC" openclaw mcp status` lists it as healthy |
 
@@ -296,7 +296,7 @@ v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>
 
 **First pairing (one time)**
 
-1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only. Serve's address must be in `gateway.trustedProxies` (section 3), or the gateway closes the connection.
+1. In the app: Settings → OpenClaw → Pair. Paste the `wss://` Serve URL and your shared gateway token from your password manager. The token stays in memory only. Serve's address must be in `gateway.trustedProxies` (section 3), or the gateway refuses the connection.
 2. The gateway answers `PAIRING_REQUIRED` with a request id, and the app shows it on a waiting screen. While that screen is open in the foreground, the app tries again every few seconds; a repeat connect from the same device keeps the same request and restarts its 5-minute expiry. If the request id changes, the earlier request expired or was rejected: the screen stops trying and says a new request is waiting. Waiting connects don't count toward the gateway's lockout for failed logins (decision 50).
 3. On the VPS, approve that exact request: `docker exec "$OC" openclaw devices list`, then `docker exec "$OC" openclaw devices approve <requestId>`.
 4. The app reconnects, stores the device token in the Keychain and wipes the shared token from memory. From then on it connects with only the device token, in `auth.deviceToken`.
@@ -518,7 +518,7 @@ Fork upstream and keep the fork easy to rebase: new code goes in its own folders
 
 - Fork `rayl15/OpenVision` to your account as `openvision-oc` (public, see section 4). Keep a `upstream-main` branch that mirrors upstream; `main` is the fork.
 - Once a month, merge upstream into `main` on a branch, run CI and the device checklist, then merge.
-- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `AudioSessionManager.swift` (preferred input), `Info.plist`, `project.yml`, `AppSettings.swift`, and the settings views. Anything else stays untouched.
+- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `AudioSessionManager.swift` (preferred input), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), and `MainTabView.swift` (the Chat tab only, decision 85). Anything else stays untouched.
 - Offer upstream a pull request with device-identity pairing and protocol v4 once it works on your device.
 
 **Layout of new code**
@@ -529,6 +529,7 @@ OpenVision/OC/                    all new app code for the fork
     DeviceKeyStore.swift          the device key and device token, in SecretStore
     GatewayService.swift          runs OVCore's GatewayClient: network changes, app lifecycle
     PairingFlow.swift             first pairing and its UI states
+    GatewayChat.swift             the Chat tab's typed chat
   Voice/
     PocketModeController.swift    drives the state machine in section 7
     OnDeviceRecognizer.swift      SpeechAnalyzer, with the older recognizer as fallback
@@ -538,6 +539,7 @@ OpenVision/OC/                    all new app code for the fork
     GlassesStateMonitor.swift     battery, worn, thermal
   Diagnostics/                    redacted rolling log, export, counters
   Security/SecretStore.swift      the only code that touches the Keychain
+  Security/ForgetEverything.swift deletes every secret and all local history
 Packages/OVCore/                  pure Swift, no Apple-only frameworks
   Sources/OVCore/                 signing, protocol models, chat-stream reducer,
                                   gateway client (an actor) and its WebSocket

@@ -76,6 +76,18 @@ final class DiagnosticsLog: @unchecked Sendable {
         queue.sync {}
     }
 
+    /// Deletes both files, the lines in memory and the counters (ForgetEverything).
+    func clear() {
+        queue.sync {
+            close()
+            for file in [currentFile, previousFile].compactMap({ $0 }) {
+                try? FileManager.default.removeItem(at: file)
+            }
+            events = []
+            counters = [:]
+        }
+    }
+
     // MARK: - Reading
 
     /// Newest last.

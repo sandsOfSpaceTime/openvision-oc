@@ -157,6 +157,21 @@ public actor GatewayClient {
         scheduleConnect(after: nil)
     }
 
+    /// The network is back after an outage: connects now. A socket from before the outage is closed
+    /// first with 4000, because it can look open until the tick timeout although nothing arrives on
+    /// it. Runs in flight are found again after the connect, as after any drop. Does nothing while
+    /// stopped, or while waiting for approval with polling off.
+    public func networkReturned() {
+        guard isRunning else { return }
+        if let link {
+            close(link, code: GatewayCloseCode.reconnect, reason: "network returned")
+        }
+        if case .waitingForApproval = state, !approvalPolling {
+            return
+        }
+        scheduleConnect(after: nil)
+    }
+
     /// Closes the socket with 1000 and stops reconnecting. Pending requests fail with
     /// `connectionLost`. The shared token is wiped; the device token stays stored.
     public func stop() {

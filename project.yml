@@ -43,6 +43,13 @@ targets:
     platform: iOS
     sources:
       - path: OpenVisionTests
+      # OpenVision OC: OVCore's scripted gateway, clock and frames, for the gateway tests.
+      - path: Packages/OVCore/Tests/OVCoreTests
+        includes:
+          - JSONValue.swift
+          - ScriptedFrames.swift
+          - ScriptedTransport.swift
+          - TestClock.swift
     dependencies:
       - target: OpenVision
     settings:

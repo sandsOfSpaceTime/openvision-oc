@@ -171,7 +171,12 @@ struct AppSettings: Codable, Equatable {
     var openClawGatewayURL: String = ""
 
     /// OpenClaw authentication token
+    /// OpenVision OC: unused. Pairing gives this phone its own device token, kept in SecretStore; a
+    /// token saved by an earlier build is deleted at launch.
     var openClawAuthToken: String = ""
+
+    /// OpenVision OC: the chat session the app talks to
+    var openClawSessionKey: String = "agent:main:glasses"
 
     // MARK: - Gemini Live Configuration
 
@@ -331,9 +336,9 @@ struct AppSettings: Codable, Equatable {
 
     // MARK: - Computed Properties
 
-    /// Whether OpenClaw is configured (has URL and token)
+    /// Whether OpenClaw is configured (OpenVision OC: this phone is paired with the gateway at the URL)
     var isOpenClawConfigured: Bool {
-        !openClawGatewayURL.isEmpty && !openClawAuthToken.isEmpty
+        DeviceKeyStore.shared.isPaired(withAddress: openClawGatewayURL)
     }
 
     /// Whether Gemini is configured (has API key)

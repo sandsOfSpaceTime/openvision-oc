@@ -22,6 +22,26 @@ public enum ConnectStopReason: String, Sendable, Equatable, CaseIterable {
     /// identity header or a verified user; the Control UI's checks; a device identity it didn't
     /// get; or a token it has no setting for.
     case unsupportedGatewayAuth
+
+    /// A short sentence to show or speak.
+    public var spokenMessage: String {
+        switch self {
+        case .gatewayTokenWrong:
+            "That gateway token is wrong."
+        case .gatewayTokenMissing:
+            "The gateway wants its shared token."
+        case .rejected:
+            "This phone was rejected on the gateway."
+        case .accessDenied:
+            "The gateway's access policy refuses this phone."
+        case .rateLimited:
+            "Too many failed attempts. Wait a few minutes, then try again."
+        case .updateApp:
+            "The app and the gateway don't match. Update the app."
+        case .unsupportedGatewayAuth:
+            "The gateway wants a kind of sign-in this app doesn't have."
+        }
+    }
 }
 
 /// What to do after a failed connect.
