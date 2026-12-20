@@ -96,6 +96,13 @@ enum JSON: Sendable, Equatable, Codable {
         return nil
     }
 
+    var array: [JSON]? {
+        if case let .array(value) = self {
+            return value
+        }
+        return nil
+    }
+
     var objectKeys: [String] {
         if case let .object(object) = self {
             return object.keys.sorted()

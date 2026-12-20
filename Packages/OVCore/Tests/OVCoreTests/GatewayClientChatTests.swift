@@ -99,8 +99,8 @@ struct GatewayClientRequestTests {
         }
         #expect(bytes > 400)
         #expect(limit == 300)
-        // Only the connect and chat.history went out.
-        #expect(socket.sent.count == 2)
+        // Only the connect, the subscription and chat.history went out.
+        #expect(socket.sent.count == 3)
     }
 
     @Test("An error reply fails with its code and message")
@@ -145,7 +145,7 @@ struct GatewayClientRequestTests {
         let lookup = try await socket.nextRequest()
         #expect(lookup.method == GatewayMethod.chatHistory)
         socket.deliver(Frames.history(id: lookup.id, messages: [Frames.assistantMessage("Hi.", runId: "test-run-2")]))
-        #expect(await harness.log.nextReply() == .ended(runId: "test-run-2", outcome: .final, text: "Hi."))
+        #expect(await harness.log.nextReply().withoutShape == .ended(runId: "test-run-2", outcome: .final, text: "Hi."))
     }
 
     @Test("A stop word's answer comes back stopped: no run is followed and nothing is looked up")
@@ -205,7 +205,7 @@ struct GatewayClientChatTests {
             reply = await harness.log.nextReply()
         }
         let answer = Fixtures.cannedAnswer
-        #expect(reply == .ended(runId: "test-run-1", outcome: .final, text: answer))
+        #expect(reply.withoutShape == .ended(runId: "test-run-1", outcome: .final, text: answer))
         #expect(texts.count >= 4)
         #expect(texts.allSatisfy { answer.hasPrefix($0) })
         #expect(texts.suffix(2) == [answer, ""])
@@ -226,7 +226,7 @@ struct GatewayClientChatTests {
         next.deliver(Frames.chat(seq: 1, runId: "test-run-1", state: "delta", deltaText: " in", snapshot: snapshot))
         next.deliver(Frames.chat(seq: 2, runId: "test-run-1", state: "delta", deltaText: " Chennai."))
         next.deliver(Frames.chat(seq: 3, runId: "test-run-1", state: "final", snapshot: "It is 9.30 in Chennai."))
-        #expect(await replies(harness, 4) == [
+        #expect(await replies(harness, 4).map(\.withoutShape) == [
             .text(runId: "test-run-1", fullText: "It is 9.30"),
             .text(runId: "test-run-1", fullText: "It is 9.30 in"),
             .text(runId: "test-run-1", fullText: "It is 9.30 in Chennai."),
@@ -246,7 +246,7 @@ struct GatewayClientChatTests {
         next.deliver(Frames.history(id: historyId, inFlight: ("test-run-1", "It is 9.30 in Chen")))
         next.deliver(Frames.chat(seq: 2, runId: "test-run-1", state: "delta", deltaText: " Chennai."))
         next.deliver(Frames.chat(seq: 3, runId: "test-run-1", state: "final"))
-        #expect(await replies(harness, 3) == [
+        #expect(await replies(harness, 3).map(\.withoutShape) == [
             .text(runId: "test-run-1", fullText: "It is 9.30 in"),
             .text(runId: "test-run-1", fullText: "It is 9.30 in Chennai."),
             .ended(runId: "test-run-1", outcome: .final, text: "It is 9.30 in Chennai.")
@@ -263,7 +263,7 @@ struct GatewayClientChatTests {
         socket.deliver(Frames.chat(seq: 2, runId: "test-run-1", state: "delta", deltaText: " in"))
         socket.deliver(Frames.history(id: baseline.id, inFlight: ("test-run-1", "It is 9.30 in")))
         socket.deliver(Frames.chat(seq: 3, runId: "test-run-1", state: "delta", deltaText: " Chennai."))
-        #expect(await replies(harness, 2) == [
+        #expect(await replies(harness, 2).map(\.withoutShape) == [
             .text(runId: "test-run-1", fullText: "It is 9.30 in"),
             .text(runId: "test-run-1", fullText: "It is 9.30 in Chennai.")
         ])
@@ -297,7 +297,7 @@ struct GatewayClientChatTests {
             Frames.assistantMessage("and lunch at 1.", runId: "test-run-2", messageId: "m-2")
         ]
         try await harness.connect(1, history: { id in Frames.history(id: id, messages: messages) })
-        #expect(await harness.log.nextReply() == .ended(
+        #expect(await harness.log.nextReply().withoutShape == .ended(
             runId: "test-run-2",
             outcome: .final,
             text: "Two meetings: standup at 10\n\nand lunch at 1."
@@ -314,7 +314,7 @@ struct GatewayClientChatTests {
         let recheck = try await next.nextRequest()
         #expect(recheck.method == GatewayMethod.chatHistory)
         next.deliver(Frames.history(id: recheck.id, messages: [Frames.assistantMessage("Other.", runId: "test-run-1")]))
-        #expect(await harness.log.nextReply() == .ended(
+        #expect(await harness.log.nextReply().withoutShape == .ended(
             runId: "test-run-2",
             outcome: .error(message: GatewayClient.replyUnavailable),
             text: ""
@@ -328,7 +328,7 @@ struct GatewayClientChatTests {
         let next = try await harness.connect(1)
         await harness.clock.sleeper(lasting: GatewayClient.recheckDelay)
         next.deliver(Frames.chat(seq: 1, runId: "test-run-2", state: "final", snapshot: "Two meetings."))
-        #expect(await harness.log.nextReply() == .ended(runId: "test-run-2", outcome: .final, text: "Two meetings."))
+        #expect(await harness.log.nextReply().withoutShape == .ended(runId: "test-run-2", outcome: .final, text: "Two meetings."))
         harness.clock.advance(by: GatewayClient.recheckDelay)
         let client = harness.client
         let pending = Task { try await client.history(limit: 1) }
@@ -361,7 +361,7 @@ struct GatewayClientChatTests {
         let socket = try await harness.paired()
         socket.deliver(Frames.chat(seq: 1, runId: "test-run-1", state: "delta", deltaText: "It", snapshot: "It"))
         socket.deliver(Frames.chat(seq: 3, runId: "test-run-1", state: "final", snapshot: "It is."))
-        #expect(await replies(harness, 2) == [
+        #expect(await replies(harness, 2).map(\.withoutShape) == [
             .text(runId: "test-run-1", fullText: "It"),
             .ended(runId: "test-run-1", outcome: .final, text: "It is.")
         ])

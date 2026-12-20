@@ -147,18 +147,39 @@ final class GatewayRig {
         return (socket, connect)
     }
 
-    /// Takes socket `index` through hello-ok and answers the history request that follows.
+    /// Takes socket `index` through hello-ok and answers the subscription and the history request
+    /// that follow it.
     @discardableResult
     func connect(
         _ index: Int, inFlight: (runId: String, text: String)? = nil
     ) async throws -> ScriptedSocket {
+        let (socket, others) = try await connectCollecting(index, inFlight: inFlight)
+        XCTAssertEqual(others.map(\.method), [], "requests before chat.history")
+        return socket
+    }
+
+    /// As `connect`, and returns the other requests the app sent before chat.history, such as a
+    /// turn sent again: the client reads history only once the subscription is answered.
+    func connectCollecting(
+        _ index: Int, inFlight: (runId: String, text: String)? = nil
+    ) async throws -> (socket: ScriptedSocket, others: [SentRequest]) {
         let (socket, connect) = try await challenge(index)
         let method = connect.params["auth"]?["token"] == nil ? "device-token" : "token"
         socket.deliver(Frames.helloOk(id: connect.id, method: method, deviceToken: Self.deviceToken))
-        let history = try await socket.nextRequest()
-        XCTAssertEqual(history.method, "chat.history")
-        socket.deliver(Frames.history(id: history.id, inFlight: inFlight))
-        return socket
+        var others: [SentRequest] = []
+        while true {
+            let request = try await socket.nextRequest()
+            switch request.method {
+            case "sessions.messages.subscribe":
+                XCTAssertNil(request.params["mode"], "no narration digests")
+                socket.deliver(Frames.response(id: request.id, payload: ["subscribed": true]))
+            case "chat.history":
+                socket.deliver(Frames.history(id: request.id, inFlight: inFlight))
+                return (socket, others)
+            default:
+                others.append(request)
+            }
+        }
     }
 
     /// Refuses socket `index`'s connect with this detail code.
@@ -178,11 +199,28 @@ final class GatewayRig {
         return socket
     }
 
+    /// Delivers an assistant `session.message` on `socket`.
+    func deliverMessage(
+        _ text: String, runId: String?, id: String, seq: Int, messageSeq: Int, on socket: ScriptedSocket
+    ) {
+        socket.deliver(Frames.sessionMessage(seq: seq, text: text, runId: runId, messageId: id, messageSeq: messageSeq))
+    }
+
     /// Answers a chat.send.
     func accept(_ request: SentRequest, on socket: ScriptedSocket) {
         XCTAssertEqual(request.method, "chat.send")
         socket.deliver(Frames.response(id: request.id, payload: [
             "runId": request.params["idempotencyKey"]?.string ?? "", "status": "started"
         ]))
+    }
+}
+
+extension GatewayClient.Reply {
+    /// The reply with an ended run's shape left out, to compare with an expected one.
+    var withoutShape: Self {
+        if case .ended(let runId, let outcome, let text, _) = self {
+            return .ended(runId: runId, outcome: outcome, text: text)
+        }
+        return self
     }
 }

@@ -140,7 +140,9 @@ final class GatewayServiceTests: XCTestCase {
         let expected = GatewayReply(
             origin: .chat, reply: .ended(runId: runId, outcome: .final, text: "You have two meetings.")
         )
-        await rig.eventually("the reply") { rig.replies.last == expected }
+        await rig.eventually("the reply") {
+            rig.replies.last.map { GatewayReply(origin: $0.origin, reply: $0.reply.withoutShape) } == expected
+        }
     }
 
     // MARK: - Network
@@ -177,8 +179,15 @@ final class GatewayServiceTests: XCTestCase {
 
         await rig.eventually("reconnecting") { rig.service.connectionState.isAttempting }
         rig.clock.advance(by: .seconds(30))
-        let next = try await rig.connect(1)
-        let second = try await next.nextRequest()
+        // The turn may go again before or after the history request.
+        let (next, others) = try await rig.connectCollecting(1)
+        XCTAssertLessThanOrEqual(others.count, 1)
+        let second: SentRequest
+        if let resent = others.first {
+            second = resent
+        } else {
+            second = try await next.nextRequest()
+        }
         XCTAssertEqual(second.params["idempotencyKey"], first.params["idempotencyKey"])
         XCTAssertEqual(second.params["message"], first.params["message"])
         rig.accept(second, on: next)
@@ -253,6 +262,28 @@ final class GatewayServiceTests: XCTestCase {
     }
 
     // MARK: - Diagnostics (D26)
+
+    func testTheLogKeepsEachReplysShapeNotItsText() async throws {
+        let socket = try await rig.connected()
+        let question = turn()
+        let sending = Task { try await rig.service.send(question, from: .chat) }
+        rig.accept(try await socket.nextRequest(), on: socket)
+        _ = try await sending.value
+        let runId = question.params.idempotencyKey
+        let reply = "Marigolds at noon."
+        let message = "Monsoon on the tin roof."
+        rig.deliverMessage(message, runId: runId, id: "m-1", seq: 1, messageSeq: 5, on: socket)
+        socket.deliver(Frames.chat(seq: 2, runId: runId, state: "final", snapshot: reply))
+        await rig.eventually("the reply") { rig.replies.contains { $0.reply.withoutShape == .ended(
+            runId: runId, outcome: .final, text: reply
+        ) } }
+        OCLog.store.flush()
+        let log = OCLog.store.logText()
+        XCTAssertTrue(log.contains("Reply ended: final, \(reply.count) characters, message role assistant"), log)
+        XCTAssertTrue(log.contains("Session message: \(message.count) characters, as sent, role assistant"), log)
+        XCTAssertFalse(log.contains(reply))
+        XCTAssertFalse(log.contains(message))
+    }
 
     func testTheLogNamesNoAddressIdOrToken() async throws {
         let flow = PairingFlow(gateway: rig.service)

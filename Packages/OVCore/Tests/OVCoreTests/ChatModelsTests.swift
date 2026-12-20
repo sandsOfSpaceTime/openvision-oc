@@ -106,15 +106,31 @@ struct ChatModelsTests {
             startedAt: 1_737_264_014_116
         ))
         #expect(page.messages == [
-            ChatMessage(role: "user", text: "Contract test chat turn.", messageId: "test-message-1"),
+            ChatMessage(
+                role: "user",
+                text: "Contract test chat turn.",
+                messageId: "test-message-1",
+                seq: 1,
+                idempotencyKey: "test-run-2:user"
+            ),
             ChatMessage(
                 role: "assistant",
                 text: Fixtures.cannedAnswer,
                 runId: "test-run-2",
-                messageId: "test-message-2"
+                messageId: "test-message-2",
+                seq: 2
             ),
-            ChatMessage(role: "user", text: "Contract test drop turn.", messageId: "test-message-3")
+            ChatMessage(
+                role: "user",
+                text: "Contract test drop turn.",
+                messageId: "test-message-3",
+                seq: 3,
+                idempotencyKey: "test-run-1:user"
+            )
         ])
+        #expect(page.messages[0].isTurn(of: "test-run-2"))
+        #expect(page.messages[1].isReply(of: "test-run-2"))
+        #expect(!page.hasMore)
         let params = try JSONValue.parse(GatewayJSON.encoder().encode(
             ChatHistoryParams(sessionKey: "agent:main:glasses", limit: 1)
         ))
@@ -175,13 +191,25 @@ struct ChatModelsTests {
             snapshot: ChatMessage(role: "assistant", text: "This")
         ))
         #expect(events[statuses + 1].kind == .delta(text: " is", replace: false, snapshot: nil))
-        // The gateway retracts the live text before final, which carries the whole reply.
+        // The gateway retracts the live text before final. The final keeps the whole reply in
+        // content, but its display tail, which OpenClaw's readers show first, is explicitly empty:
+        // read that way the final has no text, and the reducer keeps what streamed
+        // (docs/fork/DECISIONS.md 93).
         #expect(events[events.count - 2].kind == .delta(
             text: "",
             replace: true,
             snapshot: ChatMessage(role: "assistant", text: "")
         ))
-        #expect(events[events.count - 1].kind == .final(ChatMessage(role: "assistant", text: Fixtures.cannedAnswer)))
+        #expect(events[events.count - 1].kind == .final(ChatMessage(role: "assistant", text: "")))
+        guard case let .final(final) = events[events.count - 1].kind else {
+            Issue.record("the last event isn't a final")
+            return
+        }
+        let shape = try #require(final?.shape)
+        #expect(shape.source == ChatMessageShape.Source.displayContent)
+        #expect(shape.content == ChatMessageShape.Parts.blocks([.init(type: "text", length: Fixtures.cannedAnswer.count)]))
+        #expect(shape.display == ChatMessageShape.Parts.blocks([]))
+        #expect(shape.description == "role assistant, text from display, content [text 164], display [], truncated no")
 
         let others = """
         [

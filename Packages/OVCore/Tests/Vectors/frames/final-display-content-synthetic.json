@@ -1,0 +1,27 @@
+{
+  "synthetic": "Not recorded: OpenClaw 2026.11.3's contract-test gateway didn't send it. The recorded preamble final (preamble-run.json) with its content emptied and its text moved to openclawDisplayContent, the buffer-backed terminal projection src/gateway/server-chat.ts can attach to a final.",
+  "frame": {
+    "event": "chat",
+    "payload": {
+      "agentId": "main",
+      "message": {
+        "content": [],
+        "openclawDisplayContent": [
+          {
+            "text": "Counting the words first.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "timestamp": 1737264000495
+      },
+      "runId": "test-run-1",
+      "seq": 24,
+      "sessionKey": "agent:main:glasses",
+      "state": "final",
+      "stopReason": "toolUse"
+    },
+    "seq": 11,
+    "type": "event"
+  }
+}

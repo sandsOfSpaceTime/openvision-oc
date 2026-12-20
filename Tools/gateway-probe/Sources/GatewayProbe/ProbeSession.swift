@@ -15,6 +15,8 @@ struct ProbeEnvironment {
     let framesPath: String
     /// The fake model's canned answer.
     let answer: String?
+    /// The fake model's scenario texts, for the steps that need them.
+    let texts: ProbeTexts?
     let isLoopback: Bool
 
     init(step: Step) throws {
@@ -38,11 +40,16 @@ struct ProbeEnvironment {
         if step.needsAnswer, answer == nil {
             throw ProbeFailure("set GATEWAY_PROBE_ANSWER to the fake model's answer")
         }
+        let texts = try environment["GATEWAY_PROBE_TEXTS"].flatMap { $0.isEmpty ? nil : $0 }.map(ProbeTexts.init(path:))
+        if step.needsTexts, texts == nil {
+            throw ProbeFailure("set GATEWAY_PROBE_TEXTS to the file of the fake model's texts")
+        }
         self.url = url
         self.token = token
         stateDirectory = URL(filePath: state, directoryHint: .isDirectory)
         framesPath = frames
         self.answer = answer
+        self.texts = texts
         isLoopback = host == "localhost" || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
     }
 }
@@ -95,11 +102,33 @@ final class EventCollector: Sendable {
 
     func ending(runId: String) -> (outcome: ChatStreamReducer.Outcome, text: String)? {
         for event in all {
-            if case let .reply(.ended(id, outcome, text)) = event, id == runId {
+            if case let .reply(.ended(id, outcome, text, _)) = event, id == runId {
                 return (outcome, text)
             }
         }
         return nil
+    }
+
+    /// Where the run's reply came from, for the log: shapes and lengths, never text.
+    func endingShape(runId: String) -> ChatReplyShape? {
+        for event in all {
+            if case let .reply(.ended(id, _, _, shape)) = event, id == runId {
+                return shape
+            }
+        }
+        return nil
+    }
+
+    var sessionMessages: [ChatSessionMessage] {
+        all.compactMap { event in
+            if case let .reply(.sessionMessage(message)) = event { message } else { nil }
+        }
+    }
+
+    var subscriptionFailures: [String] {
+        all.compactMap { event in
+            if case let .subscriptionFailed(code) = event { code } else { nil }
+        }
     }
 }
 
@@ -113,6 +142,8 @@ final class ProbeSession {
     let transport: RecordingTransport
     private(set) var client: GatewayClient
     private(set) var events: EventCollector
+    /// The turns sent, each with how many client events had come before it, for `transcript()`.
+    private var sentTurns: [(at: Int, turn: ChatTurn, reply: ChatSendReply)] = []
 
     init(step: Step) throws {
         self.step = step
@@ -133,6 +164,7 @@ final class ProbeSession {
     /// Stops the client and starts over with a new one on the same store and transport.
     func renewClient() async {
         await client.stop()
+        sentTurns = []
         (client, events) = Self.makeClient(
             environment: environment,
             identity: identity,
@@ -208,11 +240,40 @@ final class ProbeSession {
     /// Sends one message and returns the gateway's answer: a turn, or a stop command's result.
     func sendMessage(_ message: String) async throws -> ChatSendReply {
         let turn = ChatTurn(sessionKey: GatewayClient.defaultSessionKey, message: message)
+        let at = events.all.count
         do {
-            return try await client.send(turn)
+            let reply = try await client.send(turn)
+            sentTurns.append((at, turn, reply))
+            return reply
         } catch {
             throw ProbeFailure("chat.send failed: \(error.probeDescription)")
         }
+    }
+
+    /// What the app's Chat would show now: the turns sent and the client's replies, in order,
+    /// through the same ChatTranscript.
+    func transcript() -> ChatTranscript {
+        var transcript = ChatTranscript()
+        var turns = sentTurns[...]
+        func sendTurns(through index: Int) {
+            while let next = turns.first, next.at <= index {
+                turns.removeFirst()
+                transcript.send(next.turn)
+                if next.reply.ack == nil {
+                    transcript.stopCommandDone(next.turn)
+                } else {
+                    transcript.accepted(next.turn)
+                }
+            }
+        }
+        for (index, event) in events.all.enumerated() {
+            sendTurns(through: index)
+            if case let .reply(reply) = event {
+                transcript.apply(reply)
+            }
+        }
+        sendTurns(through: Int.max)
+        return transcript
     }
 
     /// Waits for the run to end and returns how, with its text.

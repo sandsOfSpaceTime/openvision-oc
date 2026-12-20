@@ -59,12 +59,18 @@ extension GatewayClient {
         case stopped(ConnectStopReason)
     }
 
-    /// A reply, as `ChatStreamReducer` reports it.
+    /// A reply, as `ChatStreamReducer` reports it, and the session's own messages.
     public enum Reply: Sendable, Equatable {
         /// The run's whole text so far.
         case text(runId: String, fullText: String)
-        /// The run ended, with its whole text.
-        case ended(runId: String, outcome: ChatStreamReducer.Outcome, text: String)
+        /// The run ended, with its whole text, and how that text was found, for the log. A final
+        /// with no text keeps the text that streamed (docs/fork/DECISIONS.md 93).
+        case ended(runId: String, outcome: ChatStreamReducer.Outcome, text: String, shape: ChatReplyShape? = nil)
+        /// An assistant message of the session that the live stream may not have shown, such as a
+        /// reply sent with the message tool. Each once, by message id (docs/fork/DECISIONS.md 92).
+        case sessionMessage(ChatSessionMessage)
+        /// The run ended with no text and left no message: nothing more will come.
+        case unanswered(runId: String)
     }
 
     public enum Event: Sendable, Equatable {
@@ -72,6 +78,9 @@ extension GatewayClient {
         case reply(Reply)
         /// A socket closed: by the gateway, by the network (1006), or by this client.
         case closed(code: Int, reason: String)
+        /// `sessions.messages.subscribe` failed on this socket, with the gateway's error code or
+        /// `timeout`: session messages then come only from `chat.history` after a reconnect.
+        case subscriptionFailed(code: String)
     }
 }
 
@@ -134,7 +143,8 @@ final class GatewayLink {
     /// The challenge or hello-ok deadline.
     var deadline: Task<Void, Never>?
     var watchdog: Task<Void, Never>?
-    var rechecks: [Task<Void, Never>] = []
+    /// Rechecks, reply recoveries, look-ups and whole-message fetches: they end with the socket.
+    var tasks: [Task<Void, Never>] = []
 
     var isOpen: Bool {
         if case .open = phase {
@@ -158,6 +168,8 @@ struct GatewayPendingRequest {
         case caller(CheckedContinuation<Data, any Error>)
         /// The client's own `chat.history`.
         case history(GatewayHistoryPurpose)
+        /// The client's own `sessions.messages.subscribe`.
+        case subscription
     }
 
     let linkId: Int
@@ -173,6 +185,11 @@ enum GatewayHistoryPurpose {
     case baseline(runId: String)
     /// The run may have ended unseen: find its reply, and look once more unless `lastTry`.
     case recover(runId: String, lastTry: Bool)
+    /// `sessions.changed` reset the session's history: report the messages it now has that
+    /// haven't been seen.
+    case reconcile
+    /// The run ended with no text: report its messages, or that it left none.
+    case unanswered(runId: String)
 }
 
 /// An event's name and frame `seq`.
@@ -217,4 +234,36 @@ extension ChatEvent.Kind {
             false
         }
     }
+
+    /// The message a `final` or `aborted` event carries, if any.
+    var endMessage: ChatMessage? {
+        switch self {
+        case let .final(message), let .aborted(message):
+            message
+        case .status, .delta, .error, .unknown:
+            nil
+        }
+    }
+}
+
+/// The newest transcript seq the client has seen in this launch, and its session id: a reconcile
+/// reports the assistant messages after it (docs/fork/DECISIONS.md 92). Seq numbers are never
+/// compared across sessions.
+struct GatewayReconcileMark: Equatable {
+    var sessionId: String?
+    var seq: Int
+}
+
+/// What a look through `chat.history` found of one run's reply (run-recovery-text.ts).
+enum GatewayRecoveryOutcome: Equatable {
+    /// The reply, its messages' shapes, and how many were fetched whole.
+    case reply(String, shapes: [ChatMessageShape], fetchedWhole: Int)
+    /// No reply, but the run's own turn is there: the run ended without one.
+    case noReply
+    /// Neither the reply nor the run's turn.
+    case notFound
+    /// The reply can't be had; the reason is one of run-recovery-text.ts's.
+    case unavailable(String)
+    /// The socket went, or the live stream took the run over: nothing to do.
+    case cancelled
 }

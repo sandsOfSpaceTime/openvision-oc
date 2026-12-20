@@ -148,11 +148,73 @@ public struct ChatAbortResult: Decodable, Sendable, Equatable {
 public struct ChatHistoryParams: Encodable, Sendable, Equatable {
     public var sessionKey: String
     public var limit: Int?
+    /// How many of the newest messages to skip: a page's `nextOffset` reads the page before it.
+    public var offset: Int?
+    /// The most characters of each message; the gateway's default is 8,000.
+    public var maxChars: Int?
 
-    public init(sessionKey: String, limit: Int? = nil) {
+    public init(sessionKey: String, limit: Int? = nil, offset: Int? = nil, maxChars: Int? = nil) {
         self.sessionKey = sessionKey
         self.limit = limit
+        self.offset = offset
+        self.maxChars = maxChars
     }
+}
+
+/// `chat.message.get` params: one stored message, by its `__openclaw.id`.
+public struct ChatMessageGetParams: Encodable, Sendable, Equatable {
+    public var sessionKey: String
+    public var messageId: String
+    /// The most characters of each field. Left out, the gateway allows up to 1,000,000.
+    public var maxChars: Int?
+
+    public init(sessionKey: String, messageId: String, maxChars: Int? = nil) {
+        self.sessionKey = sessionKey
+        self.messageId = messageId
+        self.maxChars = maxChars
+    }
+}
+
+/// `chat.message.get`'s reply: the message whole, or why it isn't available (`not_found`,
+/// `oversized` or `not_visible`).
+public struct ChatMessageGetResult: Decodable, Sendable, Equatable {
+    public let isOk: Bool
+    public let message: ChatMessage?
+    public let unavailableReason: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case isOk = "ok"
+        case message
+        case unavailableReason
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isOk = try container.decode(Bool.self, forKey: .isOk)
+        message = (try? container.decodeIfPresent(LenientChatMessage.self, forKey: .message))?.message
+        unavailableReason = try? container.decodeIfPresent(String.self, forKey: .unavailableReason)
+    }
+}
+
+/// `sessions.messages.subscribe` params. `mode` is never sent: `narration` would bring digests in
+/// place of whole messages.
+public struct SessionsMessagesSubscribeParams: Encodable, Sendable, Equatable {
+    /// The session key.
+    public var key: String
+    /// The connection's own name for this subscription, so a renewal replaces it.
+    public var subscriptionId: String?
+
+    public init(key: String, subscriptionId: String? = nil) {
+        self.key = key
+        self.subscriptionId = subscriptionId
+    }
+}
+
+/// A reply whose payload isn't read.
+public struct GatewayIgnoredPayload: Decodable, Sendable, Equatable {
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {}
 }
 
 /// `chat.history`'s reply: recent messages, and the run still streaming, if any.
@@ -163,12 +225,17 @@ public struct ChatHistoryPage: Decodable, Sendable, Equatable {
     public let messages: [ChatMessage]
     /// Adopt this after a reconnect to keep speaking a reply the drop interrupted.
     public let inFlightRun: ChatInFlightRun?
+    /// True when older messages are left: read them with `offset: nextOffset`.
+    public let hasMore: Bool
+    public let nextOffset: Int?
 
     private enum CodingKeys: String, CodingKey {
         case sessionKey
         case sessionId
         case messages
         case inFlightRun
+        case hasMore
+        case nextOffset
     }
 
     public init(from decoder: any Decoder) throws {
@@ -178,6 +245,8 @@ public struct ChatHistoryPage: Decodable, Sendable, Equatable {
         let lenient = try? container.decodeIfPresent([LenientChatMessage].self, forKey: .messages)
         messages = lenient?.compactMap(\.message) ?? []
         inFlightRun = try container.decodeIfPresent(ChatInFlightRun.self, forKey: .inFlightRun)
+        hasMore = (try? container.decodeIfPresent(Bool.self, forKey: .hasMore)) == true
+        nextOffset = try? container.decodeIfPresent(Int.self, forKey: .nextOffset)
     }
 }
 
@@ -201,8 +270,9 @@ public struct ChatInFlightRun: Codable, Sendable, Equatable {
 
 /// A message's role and its text: text parts joined with a newline, other parts left out.
 ///
-/// Messages from `chat.history` also carry the gateway's `__openclaw` metadata, which finds the
-/// reply of a run that ended while the socket was down.
+/// Messages from `chat.history`, `chat.message.get` and `session.message` also carry the
+/// gateway's `__openclaw` metadata, which finds a run's reply after a drop and tells which
+/// messages Chat has shown.
 public struct ChatMessage: Sendable, Equatable {
     public let role: String?
     public let text: String
@@ -216,6 +286,20 @@ public struct ChatMessage: Sendable, Equatable {
     /// True for a streamed segment the gateway kept as a fallback, which isn't part of the reply:
     /// `openclawStreamFallback.source` is `segment`.
     public let isStreamSegment: Bool
+    /// Its place in the session's transcript: `__openclaw.seq`.
+    public let seq: Int?
+    /// `__openclaw.idempotencyKey`. A turn's own message has `<run id>:user`.
+    public let idempotencyKey: String?
+    /// What it was made of, for the log; nil for a message that wasn't decoded from a frame.
+    public let shape: ChatMessageShape?
+
+    /// Two messages are equal when they say the same thing; the shape, kept only for the log, is
+    /// left out.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.role == rhs.role && lhs.text == rhs.text && lhs.runId == rhs.runId && lhs.messageId == rhs.messageId
+            && lhs.isTruncated == rhs.isTruncated && lhs.isStreamSegment == rhs.isStreamSegment
+            && lhs.seq == rhs.seq && lhs.idempotencyKey == rhs.idempotencyKey
+    }
 
     public init(
         role: String?,
@@ -223,7 +307,10 @@ public struct ChatMessage: Sendable, Equatable {
         runId: String? = nil,
         messageId: String? = nil,
         isTruncated: Bool = false,
-        isStreamSegment: Bool = false
+        isStreamSegment: Bool = false,
+        seq: Int? = nil,
+        idempotencyKey: String? = nil,
+        shape: ChatMessageShape? = nil
     ) {
         self.role = role
         self.text = text
@@ -231,6 +318,20 @@ public struct ChatMessage: Sendable, Equatable {
         self.messageId = messageId
         self.isTruncated = isTruncated
         self.isStreamSegment = isStreamSegment
+        self.seq = seq
+        self.idempotencyKey = idempotencyKey
+        self.shape = shape
+    }
+
+    /// True for an assistant message of run `runId` that is part of its reply, as
+    /// run-recovery-text.ts matches them.
+    public func isReply(of runId: String) -> Bool {
+        role == "assistant" && !isStreamSegment && self.runId == runId
+    }
+
+    /// True for the turn's own message: the user message whose idempotency key is `<run id>:user`.
+    public func isTurn(of runId: String) -> Bool {
+        role == "user" && idempotencyKey == runId + ":user"
     }
 }
 
@@ -299,9 +400,13 @@ public struct ChatEvent: Decodable, Sendable, Equatable {
     }
 }
 
-/// Reads a `message` the way the reference clients do: a string, or an object whose `content` is
-/// a string or a list of parts, where bare strings and parts typed `text`, `output_text` or
-/// `input_text` (or untyped) count. Any other value isn't a message, and reads as nil.
+/// Reads a `message` the way OpenClaw's own readers do (docs/fork/DECISIONS.md 93): a string, or
+/// an object read from `openclawDisplayContent` when it's a list (what the Control UI shows, even
+/// when it's explicitly empty), else its `text` string, else its `content`, a string or a list of
+/// parts. Bare strings and parts typed `text`, `output_text` or `input_text` (or untyped) count.
+/// Any other value isn't a message, and reads as nil. Ported from OpenClaw 2026.11.3's
+/// src/shared/assistant-display-content.ts and run-recovery-text.ts (MIT; see
+/// THIRD_PARTY_NOTICES.md).
 struct LenientChatMessage: Decodable {
     let message: ChatMessage?
 
@@ -309,13 +414,21 @@ struct LenientChatMessage: Decodable {
         case role
         case content
         case text
+        case displayContent = "openclawDisplayContent"
         case metadata = "__openclaw"
         case streamFallback = "openclawStreamFallback"
     }
 
     init(from decoder: any Decoder) throws {
         if let text = try? decoder.singleValueContainer().decode(String.self) {
-            message = ChatMessage(role: nil, text: text)
+            let shape = ChatMessageShape(
+                role: nil,
+                source: .string,
+                content: .string(length: text.count),
+                display: .missing,
+                isTruncated: false
+            )
+            message = ChatMessage(role: nil, text: text, shape: shape)
             return
         }
         guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
@@ -323,24 +436,85 @@ struct LenientChatMessage: Decodable {
             return
         }
         let role = try? container.decodeIfPresent(String.self, forKey: .role)
+        let content = LenientParts(container, key: .content)
+        let display = LenientParts(container, key: .displayContent)
+        let textField = try? container.decodeIfPresent(String.self, forKey: .text)
         let text: String
-        if let content = try? container.decode(String.self, forKey: .content) {
-            text = content
-        } else if let parts = try? container.decode([LenientTextPart].self, forKey: .content) {
-            text = parts.compactMap(\.text).joined(separator: "\n")
+        let source: ChatMessageShape.Source
+        if case let .parts(parts) = display {
+            text = LenientParts.text(of: parts)
+            source = .displayContent
+        } else if let textField {
+            text = textField
+            source = .text
+        } else if case let .string(string) = content {
+            text = string
+            source = .content
+        } else if case let .parts(parts) = content {
+            text = LenientParts.text(of: parts)
+            source = .content
         } else {
-            text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
+            text = ""
+            source = .none
         }
         let metadata = try? container.decodeIfPresent(LenientMessageMetadata.self, forKey: .metadata)
         let fallback = try? container.decodeIfPresent(LenientMessageMetadata.self, forKey: .streamFallback)
+        let isTruncated = metadata?.truncated ?? false
         message = ChatMessage(
             role: role,
             text: text,
             runId: metadata?.runId,
             messageId: metadata?.id,
-            isTruncated: metadata?.truncated ?? false,
-            isStreamSegment: fallback?.source == "segment"
+            isTruncated: isTruncated,
+            isStreamSegment: fallback?.source == "segment",
+            seq: metadata?.seq,
+            idempotencyKey: metadata?.idempotencyKey,
+            shape: ChatMessageShape(
+                role: role,
+                source: source,
+                content: content.shape,
+                display: display.shape,
+                isTruncated: isTruncated
+            )
         )
+    }
+}
+
+/// `content` or `openclawDisplayContent`: missing, a string, a list of parts, or something else.
+private enum LenientParts {
+    case missing
+    case string(String)
+    case parts([LenientPart])
+    case other
+
+    init<Key: CodingKey>(_ container: KeyedDecodingContainer<Key>, key: Key) {
+        if !container.contains(key) || (try? container.decodeNil(forKey: key)) == true {
+            self = .missing
+        } else if let string = try? container.decode(String.self, forKey: key) {
+            self = .string(string)
+        } else if let parts = try? container.decode([LenientPart].self, forKey: key) {
+            self = .parts(parts)
+        } else {
+            self = .other
+        }
+    }
+
+    /// The text parts, joined with a newline.
+    static func text(of parts: [LenientPart]) -> String {
+        parts.compactMap(\.text).joined(separator: "\n")
+    }
+
+    var shape: ChatMessageShape.Parts {
+        switch self {
+        case .missing:
+            .missing
+        case let .string(string):
+            .string(length: string.count)
+        case let .parts(parts):
+            .blocks(parts.map(\.block))
+        case .other:
+            .other
+        }
     }
 }
 
@@ -351,12 +525,16 @@ private struct LenientMessageMetadata: Decodable {
     let id: String?
     let truncated: Bool?
     let source: String?
+    let seq: Int?
+    let idempotencyKey: String?
 
     private enum CodingKeys: String, CodingKey {
         case runId
         case id
         case truncated
         case source
+        case seq
+        case idempotencyKey
     }
 
     init(from decoder: any Decoder) throws {
@@ -365,34 +543,44 @@ private struct LenientMessageMetadata: Decodable {
         id = try? container?.decodeIfPresent(String.self, forKey: .id)
         truncated = try? container?.decodeIfPresent(Bool.self, forKey: .truncated)
         source = try? container?.decodeIfPresent(String.self, forKey: .source)
+        seq = try? container?.decodeIfPresent(Int.self, forKey: .seq)
+        idempotencyKey = try? container?.decodeIfPresent(String.self, forKey: .idempotencyKey)
     }
 }
 
-/// One part of a message's content: its text, or nil when it isn't a text part.
-private struct LenientTextPart: Decodable {
+/// One part of a message's content: its text, or nil when it isn't a text part, and its shape.
+private struct LenientPart: Decodable {
     private static let textTypes: Set<String> = ["text", "output_text", "input_text"]
 
     let text: String?
+    let block: ChatMessageShape.Block
 
     private enum CodingKeys: String, CodingKey {
         case type
         case text
+        case thinking
     }
 
     init(from decoder: any Decoder) throws {
         if let string = try? decoder.singleValueContainer().decode(String.self) {
             text = string
+            block = ChatMessageShape.Block(type: "text", length: string.count)
             return
         }
         guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
             text = nil
+            block = ChatMessageShape.Block(type: "other", length: 0)
             return
         }
         let type = try? container.decodeIfPresent(String.self, forKey: .type)
+        let partText = try? container.decodeIfPresent(String.self, forKey: .text)
         if let type, !Self.textTypes.contains(type) {
             text = nil
+            let thinking = try? container.decodeIfPresent(String.self, forKey: .thinking)
+            block = ChatMessageShape.Block(type: type, length: type == "thinking" ? thinking?.count ?? 0 : 0)
         } else {
-            text = try? container.decodeIfPresent(String.self, forKey: .text)
+            text = partText
+            block = ChatMessageShape.Block(type: type ?? "text", length: partText?.count ?? 0)
         }
     }
 }

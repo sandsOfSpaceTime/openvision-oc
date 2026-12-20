@@ -244,6 +244,76 @@ struct ChatStreamReducerTests {
             fullText: "forgotten"
         ))
     }
+
+    // MARK: Finals with no text (docs/fork/DECISIONS.md 93)
+
+    /// The chat events among recorded frames, decoded.
+    private static func chatEvents(_ name: String, key: String? = nil) throws -> [ChatEvent] {
+        let file = try JSONSerialization.jsonObject(with: Fixtures.data("frames/\(name)"))
+        let value = key.map { (file as? [String: Any])?[$0] as Any } ?? file
+        let frames = (value as? [[String: Any]]) ?? [value as? [String: Any]].compactMap { $0 }
+        return try frames.filter { $0["event"] as? String == "chat" }.map { frame in
+            let data = try JSONSerialization.data(withJSONObject: frame)
+            return try #require(try GatewayJSON.decoder().decode(EventFrame<ChatEvent>.self, from: data).payload)
+        }
+    }
+
+    @Test("An empty final keeps the last text that streamed, through the empty replace before it")
+    func emptyFinalKeepsStreamedText() {
+        #expect(Self.run([
+            Self.delta("run-1", "Half a", snapshot: "Half a"),
+            Self.delta("run-1", "", replace: true),
+            Self.event("run-1", .final(ChatMessage(role: "assistant", text: "")))
+        ]) == [
+            .text(runId: "run-1", fullText: "Half a"),
+            .text(runId: "run-1", fullText: ""),
+            .ended(runId: "run-1", outcome: .final, text: "Half a")
+        ])
+        #expect(Self.run([Self.event("run-1", .final(nil))]) == [.ended(runId: "run-1", outcome: .final, text: "")])
+    }
+
+    @Test("The recorded preamble run keeps its streamed text: the final's display tail is explicitly empty")
+    func preambleKeepsStreamedText() throws {
+        let events = try Self.chatEvents("preamble-run.json")
+        var reducer = ChatStreamReducer(sessionKey: Self.session)
+        let outputs = events.compactMap { reducer.reduce(.event($0)) }
+        #expect(outputs == [
+            .text(runId: "test-run-1", fullText: "Counting the words first."),
+            .text(runId: "test-run-1", fullText: ""),
+            .ended(runId: "test-run-1", outcome: .final, text: "Counting the words first.")
+        ])
+        var finals: [ChatMessage?] = []
+        for event in events {
+            if case let .final(message) = event.kind {
+                finals.append(message)
+            }
+        }
+        // The run's two finals: the first carries the message, the second none.
+        #expect(finals.count == 2)
+        #expect(finals.first??.shape?.description
+            == "role assistant, text from display, content [text 25], display [], truncated no")
+    }
+
+    @Test("A final with empty content reads its display content (synthetic frame, server-chat.ts's shape)")
+    func finalReadsDisplayContent() throws {
+        let events = try Self.chatEvents("final-display-content-synthetic.json", key: "frame")
+        let final = try #require(events.first)
+        guard case let .final(message) = final.kind else {
+            Issue.record("not a final")
+            return
+        }
+        let text = try #require(message?.text)
+        #expect(!text.isEmpty)
+        #expect(message?.shape?.source == ChatMessageShape.Source.displayContent)
+        #expect(message?.shape?.content == ChatMessageShape.Parts.blocks([]))
+        #expect(Self.run([
+            Self.delta(final.runId, "Count", snapshot: "Count"),
+            .event(final)
+        ]) == [
+            .text(runId: final.runId, fullText: "Count"),
+            .ended(runId: final.runId, outcome: .final, text: text)
+        ])
+    }
 }
 
 /// The reducer on frames recorded from the contract test's gateway (docs/fork/DECISIONS.md 48).

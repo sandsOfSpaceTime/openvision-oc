@@ -196,6 +196,34 @@ final class RecordingTransport: GatewayTransport, Sendable {
         }
     }
 
+    /// The replies to `method` requests received on sockets opened after `socket`, as whole frames.
+    func responses(_ method: String, socketsAfter socket: Int) -> [JSON] {
+        frames.compactMap { recorded in
+            guard recorded.socket > socket, recorded.direction == .received, recorded.type == "res",
+                  recorded.id?.hasPrefix(method + "-") == true
+            else { return nil }
+            return recorded.frame
+        }
+    }
+
+    /// The payloads of every `name` event received, in order.
+    func eventPayloads(_ name: String) -> [JSON] {
+        frames.compactMap { recorded in
+            guard recorded.direction == .received, recorded.type == "event",
+                  recorded.frame["event"]?.string == name
+            else { return nil }
+            return recorded.frame["payload"]
+        }
+    }
+
+    /// The newest reply to a `method` request, as a whole frame.
+    func lastResponse(_ method: String) -> JSON? {
+        frames.last { recorded in
+            recorded.direction == .received && recorded.type == "res"
+                && recorded.id?.hasPrefix(method + "-") == true
+        }?.frame
+    }
+
     /// Every `chat` event received, decoded as `GatewayClient` decodes them. Unlike the client's
     /// replies, these include a run's events after another run took over.
     var chatEvents: [ChatEvent] {

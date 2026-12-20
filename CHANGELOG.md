@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 2.4 · Chat fixes from the phone (2026-12-20)
+
+#### Added
+- Replies the agent sends with the message tool show in Chat and History, once each: the client subscribes to the chat session's messages after every connection, and reconciles them from history after a reconnect, also after a reset into a new session (decision 92)
+- A run that ends with no reply says so under the question: "Your agent ended without a reply." (decision 93)
+- The agent's Markdown renders in Chat and History: headings, bold, italics, code, links and lists. Only http, https and mailto links can be tapped, and images never load (decision 94)
+- Diagnostics logs each ended reply's and session message's shape (where the text came from, block types and lengths, whether it was cut, how much was fetched whole), never the text (decision 95)
+- The contract test records a reply over 8,000 characters that ends offline, message-tool replies (live, offline and long) and a turn with text before its tool calls, and checks the client against each (decision 96). Tests replay those frames
+- Device tests D29 (a reply sent with the message tool) and D30 (Markdown); D13 and D27 now use a reply over 8,000 characters that finishes while the app is away
+- Decisions 91 to 96
+
+#### Fixed
+- A long reply that finished while the app was away or offline ended as "reply unavailable" (D13 and D27 on build 3.1). The client now fetches every message `chat.history` cut short whole with `chat.message.get`, and pages back as OpenClaw's own recovery does (decision 91)
+- A final with no text no longer erases text that already streamed, and messages are read display content first, as OpenClaw reads them (decision 93)
+
+#### Changed
+- `ConversationListView.swift` is on section 11's list, for History's two one-line Markdown hooks (decision 94)
+
 ### Session 2.3 · Gateway client in the app (2026-12-14)
 
 #### Added

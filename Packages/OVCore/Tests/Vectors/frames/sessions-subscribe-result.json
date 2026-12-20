@@ -1,0 +1,10 @@
+{
+  "id": "sessions.messages.subscribe-1",
+  "ok": true,
+  "payload": {
+    "agentId": "main",
+    "key": "agent:main:glasses",
+    "subscribed": true
+  },
+  "type": "res"
+}

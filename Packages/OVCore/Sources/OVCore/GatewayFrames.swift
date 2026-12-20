@@ -11,6 +11,8 @@ public enum GatewayMethod {
     public static let chatSend = "chat.send"
     public static let chatAbort = "chat.abort"
     public static let chatHistory = "chat.history"
+    public static let chatMessageGet = "chat.message.get"
+    public static let sessionsMessagesSubscribe = "sessions.messages.subscribe"
 }
 
 /// The events the app reads.
@@ -18,6 +20,11 @@ public enum GatewayEventName {
     public static let connectChallenge = "connect.challenge"
     public static let chat = "chat"
     public static let tick = "tick"
+    /// A message added to a subscribed session (`sessions.messages.subscribe`).
+    public static let sessionMessage = "session.message"
+    /// A subscribed session changed; with `phase: "message"` and no `messageId`, its history must be
+    /// read again.
+    public static let sessionsChanged = "sessions.changed"
 }
 
 /// A request: `{type: "req", id, method, params}`.

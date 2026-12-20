@@ -62,14 +62,23 @@ struct ClientHarness {
         return socket
     }
 
-    /// Runs socket `index`'s handshake to hello-ok and returns the socket and the id of the
-    /// client's `chat.history` request, unanswered.
+    /// Runs socket `index`'s handshake to hello-ok, answers the client's
+    /// `sessions.messages.subscribe` with the recorded result, and returns the socket and the id of
+    /// the client's `chat.history` request, unanswered. The client asks for history only after the
+    /// subscription's answer, so the subscription's timeout is gone before tests count sleepers.
     func connectHoldingHistory(
         _ index: Int,
         hello: (String) throws -> String = { try Frames.helloOk(id: $0) }
     ) async throws -> (ScriptedSocket, String) {
         let (socket, connect) = try await challenge(index)
         socket.deliver(try hello(connect.id))
+        let subscribe = try await socket.nextRequest()
+        #expect(subscribe.method == GatewayMethod.sessionsMessagesSubscribe)
+        #expect(subscribe.params["key"]?.string == Self.session)
+        #expect(subscribe.params["subscriptionId"]?.string == GatewayClient.sessionSubscriptionId)
+        // No narration mode: it would bring digests instead of whole messages.
+        #expect(subscribe.params["mode"] == nil)
+        socket.deliver(try Frames.subscribed(id: subscribe.id))
         let request = try await socket.nextRequest()
         #expect(request.method == GatewayMethod.chatHistory)
         #expect(request.params["sessionKey"]?.string == Self.session)
@@ -118,6 +127,10 @@ extension Frames {
 
     static func helloOk(id: String) throws -> String {
         try patched(fixture("hello-ok.json"), id: id)
+    }
+
+    static func subscribed(id: String) throws -> String {
+        try patched(fixture("sessions-subscribe-result.json"), id: id)
     }
 
     /// `text` with its top-level `id` replaced.

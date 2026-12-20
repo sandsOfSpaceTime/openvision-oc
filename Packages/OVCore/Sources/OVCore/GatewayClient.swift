@@ -1,7 +1,9 @@
 // OpenVision OC - GatewayClient.swift
 // The app's connection to its OpenClaw gateway (docs/fork/PLAN.md sections 6 and 11): the
 // challenge, connect and hello-ok; ticks; backoff and reconnect; pairing; chat.send, chat events
-// through ChatStreamReducer, chat.history after each connect, and chat.abort. Ported from OpenClaw
+// through ChatStreamReducer, sessions.messages.subscribe and chat.history after each connect, and
+// chat.abort. Finding replies and messages the live stream didn't show is in
+// GatewayClientRecovery.swift. Ported from OpenClaw
 // 2026.11.3's packages/gateway-client/src/protocol-client.ts, client.ts, timeouts.ts and
 // pending-request.ts, and OpenClawKit's GatewayChannel.swift (MIT; see THIRD_PARTY_NOTICES.md).
 // Where they differ, the TypeScript client wins (docs/fork/DECISIONS.md 45). Its types are in
@@ -35,21 +37,29 @@ public actor GatewayClient {
     public static let recheckDelay = Duration.seconds(2)
     /// The error text of a run whose reply couldn't be found after a drop.
     public static let replyUnavailable = "reply unavailable"
+    /// The connection's name for its session-message subscription, so renewing it replaces it.
+    public static let sessionSubscriptionId = "openvision-oc"
+    /// How many messages each page of a reply recovery reads, and how many pages at most
+    /// (run-recovery-text.ts).
+    public static let recoveryPageSize = 200
+    public static let recoveryPageLimit = 10
+    /// How many reported message ids to remember, so each session message is reported once.
+    static let reportedMessageLimit = 500
 
     // MARK: Dependencies
 
-    private let configuration: Configuration
+    let configuration: Configuration
     private let identity: DeviceIdentity
     private let tokenStore: any DeviceTokenStore
     private let transport: any GatewayTransport
-    private let clock: GatewayClock
+    let clock: GatewayClock
     private var random: JitterSource
     private let encoder = GatewayJSON.encoder()
-    private let decoder = GatewayJSON.decoder()
+    let decoder = GatewayJSON.decoder()
 
     /// State changes, replies and socket closes, in order.
     public nonisolated let events: AsyncStream<Event>
-    private nonisolated let eventSink: AsyncStream<Event>.Continuation
+    nonisolated let eventSink: AsyncStream<Event>.Continuation
 
     public private(set) var state: State = .idle
 
@@ -61,7 +71,7 @@ public actor GatewayClient {
     private var gatewayToken: String?
     private var deviceToken: DeviceToken?
     private var backoff = Backoff()
-    private var link: GatewayLink?
+    var link: GatewayLink?
     private var linkCount = 0
     /// A pending reconnect or approval poll, and the ticket that keeps only the newest one.
     private var scheduledConnect: Task<Void, Never>?
@@ -75,10 +85,20 @@ public actor GatewayClient {
 
     // MARK: Chat state
 
-    private var reducer: ChatStreamReducer
+    // Internal, not private, for GatewayClientRecovery.swift.
+    var reducer: ChatStreamReducer
     /// Runs this client expects a reply from and hasn't seen end, oldest first.
-    private var followedRuns: [String] = []
+    var followedRuns: [String] = []
     private var baselineRequested = false
+    /// Runs whose reply is being looked for through `chat.history`, one look each at a time.
+    var recoveringRuns: Set<String> = []
+    /// Session messages reported or being fetched whole, oldest first, at most
+    /// `reportedMessageLimit`.
+    var reportedMessageIds: [String] = []
+    /// Messages whose whole fetch the socket cut short: the next reconcile reports them.
+    var retryMessageIds: Set<String> = []
+    /// Where the next reconcile starts; nil until the first `chat.history` of this launch.
+    var reconcileMark: GatewayReconcileMark?
 
     /// - Parameters:
     ///   - clock: what every timeout and delay sleeps on. Tests pass one they advance by hand.
@@ -213,10 +233,18 @@ public actor GatewayClient {
         )
     }
 
-    public func history(limit: Int? = nil) async throws(GatewayClientError) -> ChatHistoryPage {
+    public func history(limit: Int? = nil, offset: Int? = nil) async throws(GatewayClientError) -> ChatHistoryPage {
         try await request(
             GatewayMethod.chatHistory,
-            params: ChatHistoryParams(sessionKey: configuration.sessionKey, limit: limit)
+            params: ChatHistoryParams(sessionKey: configuration.sessionKey, limit: limit, offset: offset)
+        )
+    }
+
+    /// One stored message of the session, whole: `chat.history` cuts each at 8,000 characters.
+    public func message(id messageId: String) async throws(GatewayClientError) -> ChatMessageGetResult {
+        try await request(
+            GatewayMethod.chatMessageGet,
+            params: ChatMessageGetParams(sessionKey: configuration.sessionKey, messageId: messageId)
         )
     }
 
@@ -236,7 +264,7 @@ public actor GatewayClient {
 // MARK: - Requests
 
 extension GatewayClient {
-    private func request<Params: Encodable & Sendable, Payload: Decodable & Sendable>(
+    func request<Params: Encodable & Sendable, Payload: Decodable & Sendable>(
         _ method: String,
         params: Params
     ) async throws(GatewayClientError) -> Payload {
@@ -279,17 +307,17 @@ extension GatewayClient {
         throw .invalidResponse
     }
 
-    private func nextRequestId(_ method: String) -> String {
+    func nextRequestId(_ method: String) -> String {
         requestCount += 1
         return "\(method)-\(requestCount)"
     }
 
-    private func encode<Params>(_ frame: RequestFrame<Params>) -> String? {
+    func encode<Params>(_ frame: RequestFrame<Params>) -> String? {
         guard let data = try? encoder.encode(frame) else { return nil }
         return String(bytes: data, encoding: .utf8)
     }
 
-    private func startTimeout(requestId: String) -> Task<Void, Never> {
+    func startTimeout(requestId: String) -> Task<Void, Never> {
         let clock = clock
         return Task { [weak self] in
             do {
@@ -309,6 +337,11 @@ extension GatewayClient {
         case let .history(purpose):
             if case .baseline = purpose {
                 baselineRequested = false
+            }
+        case .subscription:
+            eventSink.yield(.subscriptionFailed(code: "timeout"))
+            if let link, link.id == request.linkId, link.isOpen {
+                requestHistory(.connected, link: link)
             }
         }
     }
@@ -478,6 +511,14 @@ extension GatewayClient {
             if link.isOpen, let event = chatEvent(data) {
                 apply(event)
             }
+        case GatewayEventName.sessionMessage:
+            if link.isOpen {
+                receivedSessionMessage(data)
+            }
+        case GatewayEventName.sessionsChanged:
+            if link.isOpen {
+                receivedSessionsChanged(data, link: link)
+            }
         default:
             // Ticks and everything else only show the link is alive.
             break
@@ -535,6 +576,8 @@ extension GatewayClient {
             continuation.resume(returning: data)
         case let .history(purpose):
             receivedHistory(data, purpose: purpose)
+        case .subscription:
+            receivedSubscription(data, link: link)
         }
     }
 
@@ -578,7 +621,9 @@ extension GatewayClient {
         startWatchdog(link, tickIntervalMs: hello.policy.tickIntervalMs)
         _ = reducer.reduce(.reset)
         baselineRequested = false
-        requestHistory(.connected, link: link)
+        // Subscribe first; history is read once the gateway has answered (receivedSubscription),
+        // so no message falls between the two.
+        subscribe(link)
     }
 
     /// The connect's error decides what happens next (docs/fork/PLAN.md section 6).
@@ -690,7 +735,7 @@ extension GatewayClient {
         link.writer?.cancel()
         link.deadline?.cancel()
         link.watchdog?.cancel()
-        for task in link.rechecks {
+        for task in link.tasks {
             task.cancel()
         }
         link.outbox.finish()
@@ -728,9 +773,17 @@ extension GatewayClient {
     }
 
     private func apply(_ event: ChatEvent) {
-        if let output = reducer.reduce(.event(event)) {
+        guard let output = reducer.reduce(.event(event)) else { return }
+        guard case let .ended(runId, outcome, text) = output else {
             handle(output)
+            return
         }
+        let message = event.kind.endMessage
+        let shape = ChatReplyShape(
+            source: .event(message?.shape),
+            keptStreamedText: (message?.text ?? "").isEmpty && !text.isEmpty
+        )
+        ended(runId, outcome: outcome, text: text, shape: shape)
     }
 
     private func handle(_ output: ChatStreamReducer.Output) {
@@ -741,8 +794,7 @@ extension GatewayClient {
             followedRuns.removeAll { reducer.hasEnded($0) }
             eventSink.yield(.reply(.text(runId: runId, fullText: fullText)))
         case let .ended(runId, outcome, text):
-            followedRuns.removeAll { $0 == runId }
-            eventSink.yield(.reply(.ended(runId: runId, outcome: outcome, text: text)))
+            ended(runId, outcome: outcome, text: text, shape: nil)
         case let .needsBaseline(runId):
             follow(runId)
             if !baselineRequested, let link, link.isOpen {
@@ -752,7 +804,17 @@ extension GatewayClient {
         }
     }
 
-    private func follow(_ runId: String) {
+    /// The live stream ended a run. A final with no text may mean the reply went another way, such
+    /// as the message tool, so look for the run's messages (docs/fork/DECISIONS.md 93).
+    private func ended(_ runId: String, outcome: ChatStreamReducer.Outcome, text: String, shape: ChatReplyShape?) {
+        followedRuns.removeAll { $0 == runId }
+        eventSink.yield(.reply(.ended(runId: runId, outcome: outcome, text: text, shape: shape)))
+        if outcome == .final, text.isEmpty {
+            scheduleReplyLook(runId)
+        }
+    }
+
+    func follow(_ runId: String) {
         if !followedRuns.contains(runId) {
             followedRuns.append(runId)
         }
@@ -768,7 +830,7 @@ extension GatewayClient {
         }
     }
 
-    private func requestHistory(_ purpose: GatewayHistoryPurpose, link: GatewayLink) {
+    func requestHistory(_ purpose: GatewayHistoryPurpose, link: GatewayLink) {
         let id = nextRequestId(GatewayMethod.chatHistory)
         let params = ChatHistoryParams(sessionKey: configuration.sessionKey, limit: configuration.historyLimit)
         guard let text = encode(RequestFrame(id: id, method: GatewayMethod.chatHistory, params: params)) else {
@@ -782,6 +844,34 @@ extension GatewayClient {
         link.outbox.yield(text)
     }
 
+    /// Subscribes to the session's messages on a new socket, with a fixed subscription id and no
+    /// `mode`: `narration` would send digests instead of whole messages.
+    private func subscribe(_ link: GatewayLink) {
+        let id = nextRequestId(GatewayMethod.sessionsMessagesSubscribe)
+        let params = SessionsMessagesSubscribeParams(
+            key: configuration.sessionKey,
+            subscriptionId: Self.sessionSubscriptionId
+        )
+        guard let text = encode(RequestFrame(id: id, method: GatewayMethod.sessionsMessagesSubscribe, params: params))
+        else { return }
+        let timeout = startTimeout(requestId: id)
+        pending[id] = GatewayPendingRequest(linkId: link.id, waiter: .subscription, timeout: timeout)
+        link.outbox.yield(text)
+    }
+
+    /// The subscription is in place, or the gateway refused it: either way, read history now.
+    /// A refusal is reported, and Chat still gets each run's reply; only messages sent outside a
+    /// reply, such as the message tool's, then wait for the next reconnect's reconcile.
+    private func receivedSubscription(_ data: Data, link: GatewayLink) {
+        let frame = try? decoder.decode(ResponseFrame<GatewayIgnoredPayload>.self, from: data)
+        if frame?.isOk != true {
+            eventSink.yield(.subscriptionFailed(code: frame?.error?.code ?? "invalid response"))
+        }
+        if link.isOpen {
+            requestHistory(.connected, link: link)
+        }
+    }
+
     private func receivedHistory(_ data: Data, purpose: GatewayHistoryPurpose) {
         if case .baseline = purpose {
             baselineRequested = false
@@ -792,14 +882,17 @@ extension GatewayClient {
         switch purpose {
         case .connected:
             // Runs followed before the drop that aren't in flight ended meanwhile. Resolve them
-            // before adopting the run in flight, so their endings come first.
+            // before adopting the run in flight, so their endings come first; then report the
+            // messages that arrived while the socket was down.
             let inFlightId = page.inFlightRun?.runId
-            for runId in followedRuns where runId != inFlightId {
+            let endedRuns = followedRuns.filter { $0 != inFlightId }
+            for runId in endedRuns {
                 resolve(runId, page: page, lastTry: false)
             }
             if let run = page.inFlightRun {
                 adopt(run)
             }
+            reconcile(page, skipping: Set(endedRuns))
         case let .baseline(runId):
             if let run = page.inFlightRun, run.runId == runId {
                 adopt(run)
@@ -810,6 +903,10 @@ extension GatewayClient {
             } else {
                 resolve(runId, page: page, lastTry: lastTry)
             }
+        case .reconcile:
+            reconcile(page, skipping: Set(followedRuns))
+        case let .unanswered(runId):
+            lookedForReply(runId, page: page)
         }
     }
 
@@ -817,53 +914,5 @@ extension GatewayClient {
         if let output = reducer.reduce(.adopt(run)) {
             handle(output)
         }
-    }
-
-    /// True for a followed run the live stream hasn't picked up or ended.
-    private func isUnresolved(_ runId: String) -> Bool {
-        followedRuns.contains(runId) && reducer.currentRunId != runId && !reducer.hasEnded(runId)
-    }
-
-    /// `runId` isn't in flight. Unless the live stream has it, its reply is in `chat.history`, or it
-    /// will be after the gateway writes it: `chat.history` reads the transcript before it looks
-    /// for the run in flight, so look once more before giving up (docs/fork/DECISIONS.md 47).
-    private func resolve(_ runId: String, page: ChatHistoryPage, lastTry: Bool) {
-        guard isUnresolved(runId) else { return }
-        switch page.reply(forRun: runId) {
-        case let .text(text):
-            finish(runId, outcome: .final, text: text)
-        case .notFound, .truncated:
-            if lastTry {
-                finish(runId, outcome: .error(message: Self.replyUnavailable), text: "")
-            } else {
-                scheduleRecheck(runId)
-            }
-        }
-    }
-
-    private func scheduleRecheck(_ runId: String) {
-        guard let link else { return }
-        let clock = clock
-        let id = link.id
-        link.rechecks.append(Task { [weak self] in
-            do {
-                try await clock.sleep(Self.recheckDelay)
-            } catch {
-                return
-            }
-            await self?.recheck(runId, linkId: id)
-        })
-    }
-
-    private func recheck(_ runId: String, linkId: Int) {
-        guard let link, link.id == linkId, link.isOpen, isUnresolved(runId) else { return }
-        requestHistory(.recover(runId: runId, lastTry: true), link: link)
-    }
-
-    /// Ends a run the live stream didn't end, with its reply from history or as unavailable.
-    private func finish(_ runId: String, outcome: ChatStreamReducer.Outcome, text: String) {
-        _ = reducer.reduce(.finished(runId: runId))
-        followedRuns.removeAll { $0 == runId }
-        eventSink.yield(.reply(.ended(runId: runId, outcome: outcome, text: text)))
     }
 }

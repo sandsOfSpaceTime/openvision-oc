@@ -292,6 +292,30 @@ probe abort 90 "$main"
 echo "== stop-word: a message that is only a stop word stops the reply, bare and behind a label"
 probe stop-word 120 "$main"
 
+# Session 2.4's steps (decision 96). exec needs no config: with no sandbox it runs on the gateway
+# host without approval, and an unset tool profile offers every core tool. If exec or message is
+# missing, the fake model refuses the turn and logs the tools it was offered.
+node "$contract/fake-model.mjs" --texts > "$work/texts.json"
+export GATEWAY_PROBE_TEXTS="$work/texts.json"
+
+echo "== long-offline: a reply over 8,000 characters ends offline; chat.message.get returns it whole"
+probe long-offline 120 "$main"
+
+echo "== message-tool: the agent sends a message with the message tool, then ends with no text or a short one"
+probe message-tool 150 "$main"
+
+echo "== message-tool-offline: the message is sent while the probe is away; history holds it"
+probe message-tool-offline 120 "$main"
+
+echo "== message-tool-long: the message tool sends 9,500 characters; chat.message.get returns them whole"
+probe message-tool-long 120 "$main"
+
+echo "== preamble: text before the tool calls (reports what the final carries)"
+probe preamble 120 "$main"
+
+echo "== reset: /new while subscribed (reports sessions.changed and the new session's history); last chat step"
+probe reset 120 "$main"
+
 echo "== revoke: the device is revoked while connected"
 probe revoke 150 "$main" &
 revoke_pid=$!
