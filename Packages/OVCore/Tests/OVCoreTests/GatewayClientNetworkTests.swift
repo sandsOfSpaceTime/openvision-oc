@@ -24,7 +24,7 @@ struct GatewayClientNetworkTests {
         next.deliver(Frames.history(id: historyId, inFlight: ("test-run-1", "Two meetings")))
         #expect(await harness.log.nextReply() == .text(runId: "test-run-1", fullText: "Two meetings"))
         next.deliver(Frames.chat(seq: 1, runId: "test-run-1", state: "final", snapshot: "Two meetings."))
-        #expect(await harness.log.nextReply() == .ended(
+        #expect(await harness.log.nextReply().withoutShape == .ended(
             runId: "test-run-1",
             outcome: .final,
             text: "Two meetings."

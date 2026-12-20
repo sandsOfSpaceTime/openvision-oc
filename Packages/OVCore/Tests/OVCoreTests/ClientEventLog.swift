@@ -189,3 +189,22 @@ final class EventLog: Sendable {
         return delayMs
     }
 }
+
+extension GatewayClient.Reply {
+    /// The reply with an ending's shape left out, to compare with an expected reply; tests of the
+    /// shape read it on its own.
+    var withoutShape: Self {
+        if case let .ended(runId, outcome, text, _) = self {
+            return .ended(runId: runId, outcome: outcome, text: text)
+        }
+        return self
+    }
+
+    /// An ending's shape.
+    var shape: ChatReplyShape? {
+        if case let .ended(_, _, _, shape) = self {
+            return shape
+        }
+        return nil
+    }
+}

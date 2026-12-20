@@ -24,13 +24,13 @@ struct ChatTranscriptTests {
         transcript.accepted(turn)
         #expect(transcript.messages.map(\.status) == [.sent])
         #expect(transcript.messages.map(\.id) == [ChatTranscript.messageId(of: turn)])
-        #expect(transcript.apply(.text(runId: run, fullText: "Two")) == nil)
+        #expect(transcript.apply(.text(runId: run, fullText: "Two")).isEmpty)
         #expect(transcript.streamingRunId == run)
         transcript.apply(.text(runId: run, fullText: "Two meetings"))
         #expect(shown(transcript) == ["What's on today?", "Two meetings"])
         let finished = transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings."))
-        #expect(finished?.text == "Two meetings.")
-        #expect(finished?.status == .complete)
+        #expect(finished.map(\.text) == ["Two meetings."])
+        #expect(finished.map(\.status) == [.complete])
         #expect(shown(transcript) == ["What's on today?", "Two meetings."])
         #expect(transcript.streamingRunId == nil)
         #expect(!transcript.isWaitingForReply)
@@ -49,9 +49,9 @@ struct ChatTranscriptTests {
         #expect(transcript.messages.first?.status == .sent)
         // After the reconnect, history's run is adopted with the text so far, and then it ends twice.
         transcript.apply(.text(runId: run, fullText: "Two meetings"))
-        #expect(transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings.")) != nil)
-        #expect(transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings.")) == nil)
-        #expect(transcript.apply(.text(runId: run, fullText: "Two")) == nil)
+        #expect(transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings.")).count == 1)
+        #expect(transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings.")).isEmpty)
+        #expect(transcript.apply(.text(runId: run, fullText: "Two")).isEmpty)
         #expect(shown(transcript) == ["What's on today?", "Two meetings."])
     }
 
@@ -70,7 +70,7 @@ struct ChatTranscriptTests {
         var transcript = ChatTranscript()
         transcript.apply(.text(runId: "run-1", fullText: "One, two"))
         let stopped = transcript.apply(.ended(runId: "run-1", outcome: .aborted, text: "One, two"))
-        #expect(stopped?.status == .stopped)
+        #expect(stopped.map(\.status) == [.stopped])
         transcript.apply(.ended(runId: "run-2", outcome: .final, text: StopCommand.abortNotice))
         #expect(transcript.messages.map(\.status) == [.stopped, .stopped])
         #expect(shown(transcript) == ["One, two", ""])
@@ -123,5 +123,118 @@ struct ChatTranscriptTests {
         #expect(shown(transcript) == ["3", "4", "5"])
         transcript.removeAll()
         #expect(transcript.messages.isEmpty)
+    }
+
+    // MARK: Session messages (docs/fork/DECISIONS.md 92 and 93)
+
+    private func message(_ id: String, _ text: String, run: String? = nil, incomplete: Bool = false) -> GatewayClient.Reply {
+        .sessionMessage(ChatSessionMessage(messageId: id, runId: run, text: text, isIncomplete: incomplete))
+    }
+
+    private func roles(_ transcript: ChatTranscript) -> [ChatTranscript.Message.Role] {
+        transcript.messages.map(\.role)
+    }
+
+    @Test("A session message shows once, however often it comes")
+    func sessionMessageOnce() {
+        var transcript = ChatTranscript()
+        #expect(transcript.apply(message("m-1", "A haiku.")).map(\.text) == ["A haiku."])
+        #expect(transcript.apply(message("m-1", "A haiku.")).isEmpty)
+        #expect(shown(transcript) == ["A haiku."])
+    }
+
+    @Test("A message-tool reply waits for its run, and the empty final leaves no empty bubble")
+    func messageToolReply() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.accepted(turn)
+        #expect(transcript.apply(message("m-1", "Rain on the roof", run: run)).isEmpty)
+        #expect(shown(transcript) == ["What's on today?"])
+        let finished = transcript.apply(.ended(runId: run, outcome: .final, text: ""))
+        #expect(finished.map(\.text) == ["Rain on the roof"])
+        #expect(shown(transcript) == ["What's on today?", "Rain on the roof"])
+        #expect(transcript.messages.map(\.status) == [.complete, .complete])
+        #expect(!transcript.isWaitingForReply)
+        // The second final the gateway sends changes nothing.
+        #expect(transcript.apply(.ended(runId: run, outcome: .final, text: "")).isEmpty)
+    }
+
+    @Test("A reply's own session message, sent before its final, never shows twice")
+    func replyNotDoubled() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.accepted(turn)
+        transcript.apply(.text(runId: run, fullText: "Two"))
+        transcript.apply(message("m-1", "Two meetings.", run: run))
+        let finished = transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings."))
+        #expect(finished.map(\.text) == ["Two meetings."])
+        #expect(shown(transcript) == ["What's on today?", "Two meetings."])
+        // Late, after a reconnect's reconcile: still once.
+        #expect(transcript.apply(message("m-1", "Two meetings.", run: run)).isEmpty)
+        #expect(transcript.apply(message("m-9", "Two meetings.")).isEmpty)
+    }
+
+    @Test("Held messages take their place by when they came: before the reply's text, or after it")
+    func heldOrder() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.accepted(turn)
+        transcript.apply(message("m-1", "Sent first.", run: run))
+        transcript.apply(.text(runId: run, fullText: "Counting the words first."))
+        transcript.apply(message("m-2", "Rain on the roof", run: run))
+        let finished = transcript.apply(.ended(runId: run, outcome: .final, text: "Counting the words first."))
+        let order = ["Sent first.", "Counting the words first.", "Rain on the roof"]
+        #expect(finished.map(\.text) == order)
+        #expect(shown(transcript) == ["What's on today?"] + order)
+        #expect(roles(transcript) == [.user, .agent, .agent, .agent])
+    }
+
+    @Test("A message with no run waits for the run going on, and shows at once when none is")
+    func messageWithoutRun() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        #expect(transcript.apply(message("m-1", "From the agent.")).isEmpty)
+        // It came before any of the reply's text, so it shows before the reply.
+        transcript.apply(.ended(runId: run, outcome: .final, text: "Done."))
+        #expect(shown(transcript) == ["What's on today?", "From the agent.", "Done."])
+        #expect(transcript.apply(message("m-2", "Later.")).map(\.text) == ["Later."])
+    }
+
+    @Test("A run that left nothing says so under the question")
+    func unanswered() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.accepted(turn)
+        transcript.apply(.ended(runId: run, outcome: .final, text: ""))
+        transcript.apply(.unanswered(runId: run))
+        #expect(shown(transcript) == ["What's on today?"])
+        #expect(transcript.messages.map(\.status) == [.unanswered])
+        #expect(!ChatTranscript.unansweredNote.isEmpty)
+    }
+
+    @Test("An unanswered note never covers a reply that came")
+    func unansweredAfterReply() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.apply(.ended(runId: run, outcome: .final, text: "Two meetings."))
+        transcript.apply(.unanswered(runId: run))
+        #expect(transcript.messages.map(\.status) == [.sent, .complete])
+    }
+
+    @Test("A message that couldn't be loaded whole is marked incomplete")
+    func incomplete() {
+        var transcript = ChatTranscript()
+        transcript.apply(message("m-1", "The first 8,000 characters", incomplete: true))
+        #expect(transcript.messages.map(\.status) == [.incomplete])
+    }
+
+    @Test("An empty final after streamed text never removes it")
+    func emptyEndKeepsText() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.apply(.text(runId: run, fullText: "Counting"))
+        // The client ends a run with the text that streamed when the final has none.
+        transcript.apply(.ended(runId: run, outcome: .final, text: "Counting"))
+        #expect(shown(transcript) == ["What's on today?", "Counting"])
     }
 }

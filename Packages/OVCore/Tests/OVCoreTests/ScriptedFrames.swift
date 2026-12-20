@@ -86,6 +86,28 @@ enum Frames {
         return ["role": "assistant", "content": [["type": "text", "text": text]], "__openclaw": metadata]
     }
 
+    /// A `session.message` event carrying an assistant message, as the gateway sends one the agent
+    /// wrote with the message tool.
+    static func sessionMessage(
+        seq: Int,
+        text: String,
+        runId: String?,
+        messageId: String,
+        messageSeq: Int,
+        session: String = GatewayClient.defaultSessionKey
+    ) -> String {
+        var metadata: [String: Any] = ["id": messageId, "seq": messageSeq]
+        metadata["runId"] = runId
+        var payload: [String: Any] = [
+            "sessionKey": session,
+            "messageId": messageId,
+            "messageSeq": messageSeq,
+            "message": ["role": "assistant", "content": [["type": "text", "text": text]], "__openclaw": metadata]
+        ]
+        payload["runId"] = runId
+        return json(["type": "event", "event": "session.message", "seq": seq, "payload": payload])
+    }
+
     static func tick(seq: Int) -> String {
         json(["type": "event", "event": "tick", "seq": seq, "payload": ["ts": 1_737_264_000_000]])
     }

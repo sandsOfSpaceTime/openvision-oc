@@ -17,7 +17,10 @@
 ///   text, a later `adopt` is ignored, because `inFlightRun.text` can run ahead of the deltas a
 ///   socket has been sent, and adopting it would double the text they then add
 ///   (docs/fork/DECISIONS.md 46).
-/// - `final`, `aborted` and `error` end a run, and its later events are ignored.
+/// - `final`, `aborted` and `error` end a run, and its later events are ignored. An end with no
+///   text keeps the run's last text that wasn't empty, even after the empty `replace` the gateway
+///   sends before a final, so a final never erases text that streamed (docs/fork/DECISIONS.md 93).
+///   Live retractions still pass through while the run streams.
 /// - A new run id takes over, and the run it replaces is ignored from then on.
 /// - Events for other sessions, `status` events and unknown states are ignored. The run's own
 ///   `seq` isn't used: one socket delivers a run's events in order, and `GatewayClient` checks the
@@ -53,6 +56,8 @@ public struct ChatStreamReducer: Sendable {
         let id: String
         /// nil until a snapshot, a replace or an adopted run gives the text.
         var text: String?
+        /// The last text that wasn't empty, for an end that carries none.
+        var lastText: String?
     }
 
     public let sessionKey: String
@@ -133,13 +138,14 @@ public struct ChatStreamReducer: Sendable {
     private mutating func setText(_ text: String, runId: String) -> Output? {
         takeOver(runId)
         guard current?.text != text else { return nil }
-        current = Run(id: runId, text: text)
+        let lastText = text.isEmpty ? current?.lastText : text
+        current = Run(id: runId, text: text, lastText: lastText)
         return .text(runId: runId, fullText: text)
     }
 
     private mutating func end(_ runId: String, outcome: Outcome, messageText: String?) -> Output {
         takeOver(runId)
-        let text = messageText ?? current?.text ?? ""
+        let text = messageText.flatMap { $0.isEmpty ? nil : $0 } ?? current?.lastText ?? ""
         current = nil
         remember(runId)
         return .ended(runId: runId, outcome: outcome, text: text)

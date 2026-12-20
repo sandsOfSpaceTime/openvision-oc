@@ -8,13 +8,18 @@
 // order of appearance, and other UUIDs test-id-N; tokens become test-device-token and the like;
 // hashes, cursors and other opaque strings test-<key>-N; timestamps keep their spacing but start
 // at 1737264000000; each socket's frame seq counts from 1, and request ids from 1 per method.
-// hello-ok's snapshot, the gateway's view of its host, is left out. Text is the fake model's
-// canned answer and the probe's fixed prompts. An IP address, path, UUID or long hex or base64
-// string left over fails the run. From the repo root:
+// hello-ok's snapshot, the gateway's view of its host, is left out, and so is the session snapshot
+// that rides along with each session.message, of which the app reads none. Text is the fake model's
+// answers and the probe's fixed prompts. The random part of a message-tool idempotency key becomes
+// test-key-N, and the exec tool's working directory test-workspace. An IP address, path, UUID or
+// long hex or base64 string left over fails the run. From the repo root:
 //
 //   node Packages/OVCore/Tests/Vectors/frames/make-frames.mjs Tools/gateway-probe/contract/out/frames.jsonl
 //
 // connect-errors-unrecorded.json is written by hand: a loopback gateway can't produce its errors.
+// final-display-content-synthetic.json and session-reset-synthetic.json are made here from recorded
+// frames, changed as little as possible, because the contract test's gateway doesn't send those
+// shapes (docs/fork/DECISIONS.md 93 and 92); each says so in its "synthetic" field.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -71,6 +76,7 @@ const idKinds = {
   bootId: "test-boot",
   buildId: "test-build",
   activeLeafEntryId: "test-message",
+  messageId: "test-message",
   lifecycleRevision: "test-revision",
 };
 
@@ -158,11 +164,19 @@ class Placeholders {
     if (key === "nonce") {
       return this.id(value, "nonce");
     }
+    if (key === "cwd") {
+      // The exec tool's working directory, a path in the contract test's container.
+      return "test-workspace";
+    }
     if (this.values.has(value)) {
       return this.values.get(value);
     }
     if (isHex(value) || isBase64(value)) {
       return this.id(value, `test-${key ?? "value"}`);
+    }
+    if (key === "idempotencyKey") {
+      // <run id>:message-tool:<random>:<tool call id>
+      return this.text(value).replace(/(?<=:)[A-Za-z0-9_-]{16,}(?=:)/g, (match) => this.id(match, "test-key"));
     }
     return this.text(value);
   }
@@ -192,6 +206,11 @@ function sanitize(groups) {
       if (copy.type === "res" && copy.payload?.type === "hello-ok") {
         delete copy.payload.snapshot;
       }
+      if (copy.type === "event" && copy.event === "session.message" && copy.payload) {
+        copy.payload = Object.fromEntries(
+          Object.entries(copy.payload).filter(([key]) => SESSION_MESSAGE_KEYS.has(key)),
+        );
+      }
       return copy;
     }),
   );
@@ -220,6 +239,9 @@ function sanitize(groups) {
 }
 
 const sanitizeOne = (frame) => sanitize([[frame]])[0][0];
+
+/** The session.message fields the app reads; the session snapshot beside them is left out. */
+const SESSION_MESSAGE_KEYS = new Set(["sessionKey", "agentId", "sessionId", "message", "messageId", "messageSeq", "runId"]);
 
 // MARK: Leftovers
 
@@ -320,3 +342,130 @@ write(
   "chat-abort-result.json",
   sanitizeOne(first(received("abort").filter(isResponse("chat.abort")), "chat.abort result").frame),
 );
+
+// MARK: Session 2.4 (docs/fork/DECISIONS.md 91 to 93, 96)
+
+const isEvent = (name) => (line) => line.frame.type === "event" && line.frame.event === name;
+const lastSocketOf = (list) => Math.max(...list.map((line) => line.socket));
+const isAfter = (anchor) => (line) => lines.indexOf(line) > lines.indexOf(anchor);
+const isBefore = (anchor) => (line) => !anchor || lines.indexOf(line) < lines.indexOf(anchor);
+
+// long-offline: the reply ended while the probe was away. chat.history after the reconnect holds
+// it cut at 8,000 characters and marked truncated; chat.message.get returns all of it.
+const longOffline = received("long-offline");
+const longSocket = lastSocketOf(longOffline);
+const [longHistory, longWhole] = sanitize([
+  [
+    first(
+      longOffline.filter((line) => line.socket === longSocket && isResponse("chat.history")(line)),
+      "chat.history after the reconnect in the long-offline step",
+    ).frame,
+  ],
+  [first(longOffline.filter(isResponse("chat.message.get")), "chat.message.get in the long-offline step").frame],
+]);
+write("chat-history-truncated.json", longHistory[0]);
+write("chat-message-get.json", longWhole[0]);
+
+// message-tool: two runs on one subscribed socket, each from chat.send's ack to its last final:
+// its chat events and every session.message, in the order they arrived. The first run's message
+// tool sends a haiku and the run ends with no text; the second sends the haiku and a short message.
+const messageTool = received("message-tool");
+const acks = messageTool.filter(isResponse("chat.send"));
+if (acks.length !== 2) {
+  fail(`the message-tool step sent ${acks.length} turns, not 2`);
+}
+const runFrames = (list, ack, next) =>
+  list
+    .filter(isAfter(ack))
+    .filter(isBefore(next))
+    .filter((line) => isChat(line) || isEvent("session.message")(line))
+    .map((line) => line.frame);
+const [silentRun, followupRun] = sanitize([
+  [acks[0].frame, ...runFrames(messageTool, acks[0], acks[1])],
+  [acks[1].frame, ...runFrames(messageTool, acks[1])],
+]);
+write("message-tool-run.json", { silent: silentRun, followup: followupRun });
+
+// sessions.messages.subscribe's result, from the same step.
+write(
+  "sessions-subscribe-result.json",
+  sanitizeOne(first(messageTool.filter(isResponse("sessions.messages.subscribe")), "sessions.messages.subscribe result").frame),
+);
+
+// message-tool-offline: the haiku was sent while the probe was away; chat.history after the
+// reconnect holds it, with the run id, id and seq a reconcile reads.
+const toolOffline = received("message-tool-offline");
+const toolOfflineSocket = lastSocketOf(toolOffline);
+const toolOfflineHistory = sanitizeOne(
+  first(
+    toolOffline.filter((line) => line.socket === toolOfflineSocket && isResponse("chat.history")(line)),
+    "chat.history after the reconnect in the message-tool-offline step",
+  ).frame,
+);
+write("message-tool-history.json", toolOfflineHistory);
+
+// message-tool-long: the message tool sent about 9,500 characters. The session.message is cut and
+// marked truncated; chat.message.get returns all of it.
+const toolLong = received("message-tool-long");
+const longMessage = first(
+  toolLong.filter(
+    (line) => isEvent("session.message")(line) && line.frame.payload?.message?.__openclaw?.truncated === true,
+  ),
+  "truncated session.message in the message-tool-long step",
+);
+const [toolLongMessage, toolLongWhole] = sanitize([
+  [longMessage.frame],
+  [first(toolLong.filter(isResponse("chat.message.get")), "chat.message.get in the message-tool-long step").frame],
+]);
+write("message-tool-long.json", { sessionMessage: toolLongMessage[0], messageGet: toolLongWhole[0] });
+
+// preamble: a line of text, then the tool calls. The text streams, the gateway retracts it with an
+// empty replace when durable history takes it over, and the final's message keeps it in content
+// with an explicitly empty openclawDisplayContent.
+const preamble = received("preamble");
+const preambleAck = first(preamble.filter(isResponse("chat.send")), "chat.send ack in the preamble step");
+const preambleRun = sanitize([[preambleAck.frame, ...runFrames(preamble, preambleAck)]])[0];
+write("preamble-run.json", preambleRun);
+
+// Synthetic: the final the user saw, with empty content and the text in openclawDisplayContent.
+// Made from the recorded preamble final, content emptied and display content added.
+const recordedFinal = first(
+  preambleRun.filter((frame) => frame.event === "chat" && frame.payload?.state === "final" && frame.payload.message),
+  "a final with a message in the preamble step",
+);
+const syntheticFinal = structuredClone(recordedFinal);
+syntheticFinal.payload.message.openclawDisplayContent = syntheticFinal.payload.message.content;
+syntheticFinal.payload.message.content = [];
+write("final-display-content-synthetic.json", {
+  synthetic:
+    "Not recorded: OpenClaw 2026.11.3's contract-test gateway didn't send it. The recorded preamble final " +
+    "(preamble-run.json) with its content emptied and its text moved to openclawDisplayContent, the " +
+    "buffer-backed terminal projection src/gateway/server-chat.ts can attach to a final.",
+  frame: syntheticFinal,
+});
+
+// Synthetic: a history reset. sessions.changed with phase "message" and no messageId, as
+// src/gateway/server-session-events.ts sends when the transcript changes without a new message,
+// and the next chat.history: message-tool-history.json under a new session id, its seq numbers
+// starting again from 1. /new on the contract-test gateway kept the session id and sent neither.
+const resetHistory = structuredClone(toolOfflineHistory);
+resetHistory.payload.sessionId = "test-session-2";
+let resetSeq = 0;
+for (const message of resetHistory.payload.messages ?? []) {
+  if (message.__openclaw && typeof message.__openclaw.seq === "number") {
+    message.__openclaw.seq = ++resetSeq;
+  }
+}
+write("session-reset-synthetic.json", {
+  synthetic:
+    "Not recorded: on OpenClaw 2026.11.3's contract-test gateway, /new kept the session id and sent no " +
+    "sessions.changed. The event's shape is server-session-events.ts's history reset; the page is " +
+    "message-tool-history.json with a new session id and seq numbers from 1.",
+  sessionsChanged: {
+    type: "event",
+    event: "sessions.changed",
+    payload: { sessionKey: toolOfflineHistory.payload.sessionKey, phase: "message", ts: BASE_TIME },
+    seq: 1,
+  },
+  historyAfter: resetHistory,
+});

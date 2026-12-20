@@ -1,0 +1,726 @@
+{
+  "silent": [
+    {
+      "id": "chat.send-1",
+      "ok": true,
+      "payload": {
+        "messageSeq": 18,
+        "runId": "test-run-1",
+        "status": "started"
+      },
+      "type": "res"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "chatRequestIdentity": "test-chatRequestIdentity-1",
+            "id": "test-message-1",
+            "idempotencyKey": "test-run-1:user",
+            "recordTimestampMs": 1737264000017,
+            "seq": 18,
+            "transcriptPosition": {
+              "rawSeq": 28,
+              "source": "test-source-1"
+            },
+            "transport": {
+              "clients": [
+                {
+                  "displayName": "OpenVision OC",
+                  "id": "cli",
+                  "mode": "cli"
+                }
+              ]
+            }
+          },
+          "content": "Contract test message-tool turn.",
+          "idempotencyKey": "test-run-1:user",
+          "provenance": {
+            "kind": "external_user"
+          },
+          "role": "user",
+          "timestamp": 1737264000000
+        },
+        "messageId": "test-message-1",
+        "messageSeq": 18,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 1,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "phase": "preparing_workspace",
+        "runId": "test-run-1",
+        "seq": 1,
+        "sessionKey": "agent:main:glasses",
+        "state": "status"
+      },
+      "seq": 2,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "phase": "preparing_context",
+        "runId": "test-run-1",
+        "seq": 2,
+        "sessionKey": "agent:main:glasses",
+        "state": "status"
+      },
+      "seq": 3,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "phase": "starting_model",
+        "runId": "test-run-1",
+        "seq": 4,
+        "sessionKey": "agent:main:glasses",
+        "state": "status"
+      },
+      "seq": 4,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "chatRequestIdentity": "test-chatRequestIdentity-1",
+            "id": "test-message-1",
+            "idempotencyKey": "test-run-1:user",
+            "modelPromptProjection": {
+              "text": "Contract test message-tool turn.",
+              "version": 1
+            },
+            "recordTimestampMs": 1737264000017,
+            "seq": 18,
+            "transcriptPosition": {
+              "rawSeq": 28,
+              "source": "test-source-1"
+            },
+            "transport": {
+              "clients": [
+                {
+                  "displayName": "OpenVision OC",
+                  "id": "cli",
+                  "mode": "cli"
+                }
+              ]
+            }
+          },
+          "content": "Contract test message-tool turn.",
+          "idempotencyKey": "test-run-1:user",
+          "provenance": {
+            "kind": "external_user"
+          },
+          "role": "user",
+          "timestamp": 1737264000000
+        },
+        "messageId": "test-message-1",
+        "messageSeq": 18,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 5,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-2",
+            "recordTimestampMs": 1737264000343,
+            "runId": "test-run-1",
+            "seq": 19,
+            "transcriptPosition": {
+              "rawSeq": 30,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openai-completions",
+          "content": [
+            {
+              "arguments": {
+                "command": "printf '%s\\n' 'Grey clouds gather low' | wc -w"
+              },
+              "id": "call-fake-exec-0",
+              "name": "exec",
+              "type": "toolCall"
+            }
+          ],
+          "model": "fake-model",
+          "provider": "fake",
+          "responseId": "chatcmpl-fake-8",
+          "role": "assistant",
+          "stopReason": "toolUse",
+          "timestamp": 1737264000284,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 11,
+            "output": 12,
+            "totalTokens": 23,
+            "usageReport": {
+              "state": "available"
+            }
+          }
+        },
+        "messageId": "test-message-2",
+        "messageSeq": 19,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 6,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-3",
+            "recordTimestampMs": 1737264000580,
+            "runId": "test-run-1",
+            "seq": 21,
+            "transcriptPosition": {
+              "rawSeq": 33,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openai-completions",
+          "content": [
+            {
+              "arguments": {
+                "action": "send",
+                "message": "Grey clouds gather low\nRain drums on the tin rooftop\nThe river wakes up"
+              },
+              "id": "call-fake-message-1",
+              "name": "message",
+              "type": "toolCall"
+            }
+          ],
+          "model": "fake-model",
+          "provider": "fake",
+          "responseId": "chatcmpl-fake-9",
+          "role": "assistant",
+          "stopReason": "toolUse",
+          "timestamp": 1737264000558,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 11,
+            "output": 12,
+            "totalTokens": 23,
+            "usageReport": {
+              "state": "available"
+            }
+          }
+        },
+        "messageId": "test-message-3",
+        "messageSeq": 21,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 7,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-4",
+            "idempotencyKey": "test-run-1:message-tool:test-key-1:call-fake-message-1",
+            "recordTimestampMs": 1737264001654,
+            "runId": "test-run-1",
+            "seq": 22,
+            "transcriptPosition": {
+              "rawSeq": 34,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openclaw-transcript",
+          "content": [
+            {
+              "text": "Grey clouds gather low\nRain drums on the tin rooftop\nThe river wakes up",
+              "type": "text"
+            }
+          ],
+          "idempotencyKey": "test-run-1:message-tool:test-key-1:call-fake-message-1",
+          "model": "delivery-mirror",
+          "provider": "openclaw",
+          "role": "assistant",
+          "stopReason": "stop",
+          "timestamp": 1737264001640,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 0,
+            "output": 0,
+            "totalTokens": 0
+          }
+        },
+        "messageId": "test-message-4",
+        "messageSeq": 22,
+        "runId": "test-run-1",
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 8,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "runId": "test-run-1",
+        "seq": 23,
+        "sessionKey": "agent:main:glasses",
+        "state": "final",
+        "stopReason": "toolUse"
+      },
+      "seq": 9,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "runId": "test-run-1",
+        "seq": 1,
+        "sessionKey": "agent:main:glasses",
+        "state": "final"
+      },
+      "seq": 10,
+      "type": "event"
+    }
+  ],
+  "followup": [
+    {
+      "id": "chat.send-2",
+      "ok": true,
+      "payload": {
+        "messageSeq": 24,
+        "runId": "test-run-2",
+        "status": "started"
+      },
+      "type": "res"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "chatRequestIdentity": "test-chatRequestIdentity-2",
+            "id": "test-message-5",
+            "idempotencyKey": "test-run-2:user",
+            "recordTimestampMs": 1737264004847,
+            "seq": 24,
+            "transcriptPosition": {
+              "rawSeq": 36,
+              "source": "test-source-1"
+            },
+            "transport": {
+              "clients": [
+                {
+                  "displayName": "OpenVision OC",
+                  "id": "cli",
+                  "mode": "cli"
+                }
+              ]
+            }
+          },
+          "content": "Contract test message-tool followup turn.",
+          "idempotencyKey": "test-run-2:user",
+          "provenance": {
+            "kind": "external_user"
+          },
+          "role": "user",
+          "timestamp": 1737264004828
+        },
+        "messageId": "test-message-5",
+        "messageSeq": 24,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 1,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "phase": "preparing_workspace",
+        "runId": "test-run-2",
+        "seq": 1,
+        "sessionKey": "agent:main:glasses",
+        "state": "status"
+      },
+      "seq": 2,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "phase": "preparing_context",
+        "runId": "test-run-2",
+        "seq": 2,
+        "sessionKey": "agent:main:glasses",
+        "state": "status"
+      },
+      "seq": 3,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "chatRequestIdentity": "test-chatRequestIdentity-2",
+            "id": "test-message-5",
+            "idempotencyKey": "test-run-2:user",
+            "modelPromptProjection": {
+              "text": "Contract test message-tool followup turn.",
+              "version": 1
+            },
+            "recordTimestampMs": 1737264004847,
+            "seq": 24,
+            "transcriptPosition": {
+              "rawSeq": 36,
+              "source": "test-source-1"
+            },
+            "transport": {
+              "clients": [
+                {
+                  "displayName": "OpenVision OC",
+                  "id": "cli",
+                  "mode": "cli"
+                }
+              ]
+            }
+          },
+          "content": "Contract test message-tool followup turn.",
+          "idempotencyKey": "test-run-2:user",
+          "provenance": {
+            "kind": "external_user"
+          },
+          "role": "user",
+          "timestamp": 1737264004828
+        },
+        "messageId": "test-message-5",
+        "messageSeq": 24,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 4,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "phase": "starting_model",
+        "runId": "test-run-2",
+        "seq": 4,
+        "sessionKey": "agent:main:glasses",
+        "state": "status"
+      },
+      "seq": 5,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-6",
+            "recordTimestampMs": 1737264005140,
+            "runId": "test-run-2",
+            "seq": 25,
+            "transcriptPosition": {
+              "rawSeq": 39,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openai-completions",
+          "content": [
+            {
+              "arguments": {
+                "command": "printf '%s\\n' 'Grey clouds gather low' | wc -w"
+              },
+              "id": "call-fake-exec-0",
+              "name": "exec",
+              "type": "toolCall"
+            }
+          ],
+          "model": "fake-model",
+          "provider": "fake",
+          "responseId": "chatcmpl-fake-10",
+          "role": "assistant",
+          "stopReason": "toolUse",
+          "timestamp": 1737264005116,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 11,
+            "output": 12,
+            "totalTokens": 23,
+            "usageReport": {
+              "state": "available"
+            }
+          }
+        },
+        "messageId": "test-message-6",
+        "messageSeq": 25,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 6,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-7",
+            "recordTimestampMs": 1737264005223,
+            "runId": "test-run-2",
+            "seq": 27,
+            "transcriptPosition": {
+              "rawSeq": 42,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openai-completions",
+          "content": [
+            {
+              "arguments": {
+                "action": "send",
+                "message": "Grey clouds gather low\nRain drums on the tin rooftop\nThe river wakes up"
+              },
+              "id": "call-fake-message-1",
+              "name": "message",
+              "type": "toolCall"
+            },
+            {
+              "arguments": {
+                "action": "send",
+                "message": "I sent the haiku above."
+              },
+              "id": "call-fake-message-1-1",
+              "name": "message",
+              "type": "toolCall"
+            }
+          ],
+          "model": "fake-model",
+          "provider": "fake",
+          "responseId": "chatcmpl-fake-11",
+          "role": "assistant",
+          "stopReason": "toolUse",
+          "timestamp": 1737264005208,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 11,
+            "output": 12,
+            "totalTokens": 23,
+            "usageReport": {
+              "state": "available"
+            }
+          }
+        },
+        "messageId": "test-message-7",
+        "messageSeq": 27,
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 7,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-8",
+            "idempotencyKey": "test-run-2:message-tool:test-key-1:call-fake-message-1",
+            "recordTimestampMs": 1737264005261,
+            "runId": "test-run-2",
+            "seq": 28,
+            "transcriptPosition": {
+              "rawSeq": 43,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openclaw-transcript",
+          "content": [
+            {
+              "text": "Grey clouds gather low\nRain drums on the tin rooftop\nThe river wakes up",
+              "type": "text"
+            }
+          ],
+          "idempotencyKey": "test-run-2:message-tool:test-key-1:call-fake-message-1",
+          "model": "delivery-mirror",
+          "provider": "openclaw",
+          "role": "assistant",
+          "stopReason": "stop",
+          "timestamp": 1737264005249,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 0,
+            "output": 0,
+            "totalTokens": 0
+          }
+        },
+        "messageId": "test-message-8",
+        "messageSeq": 28,
+        "runId": "test-run-2",
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 8,
+      "type": "event"
+    },
+    {
+      "event": "session.message",
+      "payload": {
+        "agentId": "main",
+        "message": {
+          "__openclaw": {
+            "id": "test-message-9",
+            "idempotencyKey": "test-run-2:message-tool:test-key-2:call-fake-message-1-1",
+            "recordTimestampMs": 1737264005284,
+            "runId": "test-run-2",
+            "seq": 29,
+            "transcriptPosition": {
+              "rawSeq": 44,
+              "source": "test-source-1"
+            }
+          },
+          "api": "openclaw-transcript",
+          "content": [
+            {
+              "text": "I sent the haiku above.",
+              "type": "text"
+            }
+          ],
+          "idempotencyKey": "test-run-2:message-tool:test-key-2:call-fake-message-1-1",
+          "model": "delivery-mirror",
+          "provider": "openclaw",
+          "role": "assistant",
+          "stopReason": "stop",
+          "timestamp": 1737264005265,
+          "usage": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "input": 0,
+              "output": 0,
+              "total": 0
+            },
+            "input": 0,
+            "output": 0,
+            "totalTokens": 0
+          }
+        },
+        "messageId": "test-message-9",
+        "messageSeq": 29,
+        "runId": "test-run-2",
+        "sessionId": "test-session-1",
+        "sessionKey": "agent:main:glasses"
+      },
+      "seq": 9,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "agentId": "main",
+        "runId": "test-run-2",
+        "seq": 27,
+        "sessionKey": "agent:main:glasses",
+        "state": "final",
+        "stopReason": "toolUse"
+      },
+      "seq": 10,
+      "type": "event"
+    },
+    {
+      "event": "chat",
+      "payload": {
+        "runId": "test-run-2",
+        "seq": 1,
+        "sessionKey": "agent:main:glasses",
+        "state": "final"
+      },
+      "seq": 11,
+      "type": "event"
+    }
+  ]
+}
