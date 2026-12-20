@@ -8,6 +8,7 @@
 //   GATEWAY_PROBE_STATE   a directory for the device key and token, and the files run.sh reads
 //   GATEWAY_PROBE_FRAMES  the JSONL file every frame is appended to, secrets redacted
 //   GATEWAY_PROBE_ANSWER  the fake model's canned answer, for the chat steps
+//   GATEWAY_PROBE_TEXTS   a JSON file of the fake model's scenario texts (fake-model.mjs --texts)
 // Output is one line per milestone, with states, close codes, counts and text lengths only: never a
 // token, a URL or an id. Exit 0 passes, 1 fails a check, 2 runs out of time, 64 is a usage error.
 
@@ -46,6 +47,12 @@ enum Step: String, CaseIterable, Sendable {
     case finishedOffline = "finished-offline"
     case abort
     case stopWord = "stop-word"
+    case longOffline = "long-offline"
+    case messageTool = "message-tool"
+    case messageToolOffline = "message-tool-offline"
+    case messageToolLong = "message-tool-long"
+    case preamble
+    case reset
     case revoke
 
     /// The most a step may take before the probe gives up; run.sh's timeouts are a little longer.
@@ -53,9 +60,9 @@ enum Step: String, CaseIterable, Sendable {
         switch self {
         case .wrongToken, .chat, .abort:
             .seconds(60)
-        case .drop, .finishedOffline:
+        case .drop, .finishedOffline, .longOffline, .messageToolOffline, .messageToolLong, .preamble, .reset:
             .seconds(90)
-        case .pair, .revoke, .stopWord:
+        case .pair, .revoke, .stopWord, .messageTool:
             .seconds(120)
         case .pairRemote:
             .seconds(150)
@@ -68,6 +75,10 @@ enum Step: String, CaseIterable, Sendable {
 
     var needsAnswer: Bool {
         [.chat, .drop, .finishedOffline, .abort, .stopWord].contains(self)
+    }
+
+    var needsTexts: Bool {
+        [.longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset].contains(self)
     }
 }
 

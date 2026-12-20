@@ -46,6 +46,8 @@ extension ProbeSession {
             try await abort()
         case .stopWord:
             try await stopWord()
+        case .longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset:
+            try await runCaptureStep()
         case .revoke:
             try await revoke()
         }
