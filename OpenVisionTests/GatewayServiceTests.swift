@@ -182,7 +182,12 @@ final class GatewayServiceTests: XCTestCase {
         // The turn may go again before or after the history request.
         let (next, others) = try await rig.connectCollecting(1)
         XCTAssertLessThanOrEqual(others.count, 1)
-        let second = try await others.first ?? next.nextRequest()
+        let second: SentRequest
+        if let resent = others.first {
+            second = resent
+        } else {
+            second = try await next.nextRequest()
+        }
         XCTAssertEqual(second.params["idempotencyKey"], first.params["idempotencyKey"])
         XCTAssertEqual(second.params["message"], first.params["message"])
         rig.accept(second, on: next)
