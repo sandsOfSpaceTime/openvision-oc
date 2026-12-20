@@ -1,7 +1,8 @@
 // OpenVision OC - GatewayChat.swift
 // The typed chat behind the Chat tab (docs/fork/PLAN.md section 6; decision 85): what you type goes
-// to the agent through GatewayService, and its replies grow in place as they stream. Replies to
-// voice requests stay on the Voice tab. Each question and finished reply also goes to History.
+// to the agent through GatewayService, and its replies grow in place as they stream. Messages the
+// agent sends with the message tool show too, once each (decision 92). Replies to voice requests
+// stay on the Voice tab. Each question and finished reply or message also goes to History, once.
 
 import Combine
 import Foundation
@@ -103,8 +104,9 @@ final class GatewayChat: ObservableObject {
 
     private func receive(_ reply: GatewayReply) {
         guard reply.origin != .voice else { return }
-        guard let finished = transcript.apply(reply.reply), !finished.text.isEmpty else { return }
-        history.addReply(finished.text)
+        for finished in transcript.apply(reply.reply) where finished.role == .agent && !finished.text.isEmpty {
+            history.addReply(finished.text)
+        }
     }
 
     func clear() {

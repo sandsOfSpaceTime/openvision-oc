@@ -283,11 +283,12 @@ final class GatewayService: ObservableObject {
         case .state(let newState):
             stateChanged(to: newState)
         case .reply(let reply):
-            let reply = GatewayReply(origin: origins[reply.runId], reply: reply)
-            if case .ended(_, let outcome, let text) = reply.reply {
-                OCLog.info(.gateway, "Reply ended: \(outcome.logName, privacy: .public), \(text.count) characters")
-            }
+            let reply = GatewayReply(origin: reply.runId.flatMap { origins[$0] }, reply: reply)
+            Self.log(reply.reply)
             replies.send(reply)
+        case .subscriptionFailed(let code):
+            // A gateway error code or "timeout": a fixed identifier, never the gateway's text.
+            OCLog.error(.gateway, "Subscribing to the session's messages failed: \(code, privacy: .public)")
         case .closed(let code, let reason):
             let closed = GatewaySocketClosed(code: code, reason: reason)
             if let status = closed.refusedStatus {
@@ -302,6 +303,33 @@ final class GatewayService: ObservableObject {
                     lostConnection = true
                 }
             }
+        }
+    }
+
+    /// How each reply ended and each session message came, as shapes and lengths: never the text
+    /// (docs/fork/DECISIONS.md 95).
+    private static func log(_ reply: GatewayClient.Reply) {
+        switch reply {
+        case .text:
+            break
+        case .ended(_, let outcome, let text, let shape):
+            let found = shape?.description ?? "no shape"
+            let name = outcome.logName
+            let length = text.count
+            OCLog.info(
+                .gateway,
+                "Reply ended: \(name, privacy: .public), \(length) characters, \(found, privacy: .public)"
+            )
+        case .sessionMessage(let message):
+            let how = message.wasFetchedWhole ? "fetched whole" : message.isIncomplete ? "incomplete" : "as sent"
+            let shape = message.shape?.description ?? "no shape"
+            let length = message.text.count
+            OCLog.info(
+                .gateway,
+                "Session message: \(length) characters, \(how, privacy: .public), \(shape, privacy: .public)"
+            )
+        case .unanswered:
+            OCLog.info(.gateway, "A run ended without a reply")
         }
     }
 

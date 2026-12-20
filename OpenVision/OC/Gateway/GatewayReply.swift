@@ -12,12 +12,12 @@ enum TurnOrigin: Equatable {
 }
 
 /// A reply, and who asked. `origin` is nil for a run this launch didn't start, such as one still
-/// going from before the app was closed.
+/// going from before the app was closed, and for a session message that names no run.
 struct GatewayReply: Equatable {
     let origin: TurnOrigin?
     let reply: GatewayClient.Reply
 
-    var runId: String { reply.runId }
+    var runId: String? { reply.runId }
 }
 
 /// Who started each recent run.
@@ -40,9 +40,11 @@ struct RunOrigins {
 }
 
 extension GatewayClient.Reply {
-    var runId: String {
+    /// The run it belongs to; a session message may name none.
+    var runId: String? {
         switch self {
-        case .text(let runId, _), .ended(let runId, _, _): return runId
+        case .text(let runId, _), .ended(let runId, _, _, _), .unanswered(let runId): return runId
+        case .sessionMessage(let message): return message.runId
         }
     }
 }

@@ -131,7 +131,7 @@ final class OpenClawService: ObservableObject {
 
     private func receive(_ reply: GatewayReply) {
         guard reply.origin == .voice, reply.runId == currentRunId,
-              case .ended(_, let outcome, let text) = reply.reply
+              case .ended(_, let outcome, let text, _) = reply.reply
         else { return }
         finish()
         switch outcome {

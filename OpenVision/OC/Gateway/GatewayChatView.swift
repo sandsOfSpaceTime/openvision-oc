@@ -117,7 +117,7 @@ private struct ChatBubble: View {
             }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
                 if !message.text.isEmpty || message.status == .streaming {
-                    Text(message.text.isEmpty ? "…" : message.text)
+                    bubbleText
                         .textSelection(.enabled)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -141,11 +141,25 @@ private struct ChatBubble: View {
         }
     }
 
+    /// Your text as typed; the agent's as Markdown, parsed less often while it grows.
+    @ViewBuilder
+    private var bubbleText: some View {
+        if message.text.isEmpty {
+            Text("…")
+        } else if isUser {
+            Text(message.text)
+        } else {
+            MarkdownText(text: message.text, isStreaming: message.status == .streaming)
+        }
+    }
+
     private var note: String? {
         switch message.status {
         case .sending: return "Sending…"
         case .stopped: return "Stopped"
         case .failed(let reason): return reason
+        case .unanswered: return ChatTranscript.unansweredNote
+        case .incomplete: return ChatTranscript.incompleteNote
         case .sent, .streaming, .complete: return nil
         }
     }

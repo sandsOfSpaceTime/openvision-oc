@@ -117,7 +117,7 @@ struct ConversationRow: View {
             }
 
             if let lastMessage = conversation.messages.last {
-                Text(lastMessage.content)
+                Text(HistoryMessageText.preview(lastMessage))
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .lineLimit(2)
@@ -187,7 +187,7 @@ struct MessageBubble: View {
             }
 
             VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
-                Text(message.content)
+                HistoryMessageText(message: message)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(message.role == .user ? AnyShapeStyle(Theme.buttonGradient) : AnyShapeStyle(Color(.systemGray5)))

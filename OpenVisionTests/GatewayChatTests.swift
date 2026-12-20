@@ -1,7 +1,7 @@
 // OpenVision OC - GatewayChatTests.swift
 // The typed chat and the voice screen's adapter against a scripted gateway (docs/fork/PLAN.md
-// sections 6 and 12; decision 85): one growing reply, stop, send again, and each reply to whoever
-// asked.
+// sections 6 and 12; decisions 85, 92 and 93): one growing reply, stop, send again, each reply to
+// whoever asked, a message the agent sends with the message tool, and a run that leaves nothing.
 
 import OVCore
 import XCTest
@@ -105,6 +105,60 @@ final class GatewayChatTests: XCTestCase {
         XCTAssertEqual(chat.transcript.messages.map(\.status), [.sent])
         XCTAssertFalse(chat.canRetry(failed))
         XCTAssertEqual(questions, ["Hello"], "kept once in History")
+    }
+
+    // MARK: - Messages and runs with no text
+
+    func testAMessageToolReplyShowsOnceAndGoesToHistoryOnce() async throws {
+        let socket = try await rig.connected()
+        let runId = try await ask("Send me a haiku", on: socket)
+        let haiku = "Grey clouds gather low"
+        rig.deliverMessage(haiku, runId: runId, id: "m-1", seq: 1, messageSeq: 5, on: socket)
+        socket.deliver(Frames.chat(seq: 2, runId: runId, state: "final"))
+        await rig.eventually("the haiku") { chat.transcript.messages.count == 2 }
+        XCTAssertEqual(chat.transcript.messages.map(\.text), ["Send me a haiku", haiku])
+        XCTAssertEqual(chat.transcript.messages.map(\.status), [.complete, .complete])
+        XCTAssertFalse(chat.transcript.isWaitingForReply)
+        XCTAssertEqual(answers, [haiku])
+
+        // The gateway's second final, and the same message again, change nothing.
+        socket.deliver(Frames.chat(seq: 3, runId: runId, state: "final"))
+        rig.deliverMessage(haiku, runId: runId, id: "m-1", seq: 4, messageSeq: 5, on: socket)
+        let other = try await ask("Thanks", on: socket)
+        socket.deliver(Frames.chat(seq: 5, runId: other, state: "final", snapshot: "You're welcome."))
+        await rig.eventually("the next reply") { answers.count == 2 }
+        XCTAssertEqual(answers, [haiku, "You're welcome."])
+        XCTAssertEqual(chat.transcript.messages.map(\.text), ["Send me a haiku", haiku, "Thanks", "You're welcome."])
+    }
+
+    func testARunThatLeavesNothingSaysSoUnderTheQuestion() async throws {
+        let socket = try await rig.connected()
+        let runId = try await ask("Count the words", on: socket)
+        socket.deliver(Frames.chat(seq: 1, runId: runId, state: "final"))
+        await rig.eventually("the run ends") { !chat.transcript.isWaitingForReply }
+        await rig.clock.sleeper(lasting: GatewayClient.recheckDelay)
+        rig.clock.advance(by: GatewayClient.recheckDelay)
+        let look = try await socket.nextRequest()
+        XCTAssertEqual(look.method, "chat.history")
+        socket.deliver(Frames.history(id: look.id))
+        await rig.eventually("the note") { chat.transcript.messages.last?.status == .unanswered }
+        XCTAssertEqual(chat.transcript.messages.map(\.text), ["Count the words"])
+        XCTAssertEqual(answers, [])
+    }
+
+    func testAMessageFromAVoiceRunStaysOffTheChat() async throws {
+        let socket = try await rig.connected()
+        let openClaw = OpenClawService(gateway: rig.service)
+        let sending = Task { try await openClaw.sendMessage("Send me a haiku") }
+        let request = try await socket.nextRequest()
+        let runId = try XCTUnwrap(request.params["idempotencyKey"]?.string)
+        rig.accept(request, on: socket)
+        try await sending.value
+        rig.deliverMessage("Grey clouds gather low", runId: runId, id: "m-1", seq: 1, messageSeq: 5, on: socket)
+        socket.deliver(Frames.chat(seq: 2, runId: runId, state: "final"))
+        await rig.eventually("the run ends") { !openClaw.isProcessing }
+        XCTAssertTrue(chat.transcript.messages.isEmpty)
+        XCTAssertEqual(answers, [])
     }
 
     // MARK: - The voice screen
