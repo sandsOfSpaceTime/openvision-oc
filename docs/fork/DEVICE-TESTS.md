@@ -44,3 +44,5 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | --- | --- | --- | --- | --- |
 | 1.10 | 2026-12-11 | D1 | Pass | The first TestFlight build (session 1.2, toolkit 0.9.0): About shows the version, build number and commit |
 | 2.4 | 2026-12-14 | D1, D22, D23, D24, D25, D26 | Pass | Session 1.3's build, toolkit 1.1.1, commit `b8d80be`. D25: Capture Photo gave a photo, for session 4.1 |
+| 3.1 | 2026-12-18 to 2026-12-20 | D1, D2, D3 (restart), D4, D20, D26, D28 | Pass | Session 2.3's build 2.14.0 (3.1), commit `320936d`. D3's second half, installing the next build, waits for session 2.4's build |
+| 3.1 | 2026-12-18 to 2026-12-20 | D13, D27 | Fail | Both ended as "reply unavailable" instead of the reply. D27 passed only when you came back while the reply was still streaming. Fixed in session 2.4 |

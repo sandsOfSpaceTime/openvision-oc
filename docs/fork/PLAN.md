@@ -103,19 +103,19 @@ Apple says [enrollment in India is only available through the Apple Developer ap
 
 **OpenClaw on the VPS**
 
-The commands below use `$OC` for your OpenClaw container's name. Set it once in each VPS shell: `OC=<the name docker ps shows>`.
+The commands below use `$OC` for your OpenClaw container's name and `$PORT` for the port its gateway listens on. Set both once in each VPS shell: `OC=<the name docker ps shows>`, then `PORT=<the gateway's port>`. Hostinger's template runs the gateway on a port of its own, not OpenClaw's default 18789, and `openclaw config get gateway.port` doesn't show it. `docker port "$OC"` lists the ports the container publishes; on the VPS, `curl -s -o /dev/null -w '%{http_code}\n' --max-time 5 http://127.0.0.1:<port>/` prints a status other than `000` for the gateway's.
 
 | Item | Why | Verify (prints only the answer) |
 | --- | --- | --- |
 | OpenClaw 2026.11.3, the version in `.openclaw-version` | The release the app is tested against. Before upgrading the VPS, bump `.openclaw-version` and let the contract test pass | `docker exec "$OC" openclaw --version` |
-| Token auth on the gateway | Used once, for pairing | `docker exec "$OC" openclaw config get gateway.auth.mode` prints `token` |
-| Gateway port published on loopback only | Tailscale Serve on the host proxies to it; nothing else should reach it | `p=$(docker port "$OC" 18789 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| (echo "$p" \| grep -q '^127.0.0.1:' && echo "loopback only" \|\| echo "all interfaces")` |
-| A Tailscale Serve HTTPS route to the gateway, e.g. port 18443 | Gives the phone a `wss://` URL inside your tailnet | `tailscale serve status --json \| grep -q '"18443"' && echo "route present" \|\| echo "no route"` |
-| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway refuses every connection that comes through Serve (decision 49) | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
+| Token auth on the gateway, and the token in your password manager | Used once, for pairing. Hostinger's template made the token at deployment: hPanel → your VPS → Docker Manager → Projects → your OpenClaw project → Manage → Environment → `OPENCLAW_GATEWAY_TOKEN` (the eye icon shows it), or `docker exec "$OC" openclaw gateway auth-token --show`, which prints only the token | `docker exec "$OC" openclaw config get gateway.auth.mode` prints `token` |
+| Gateway port published on loopback only | Tailscale Serve on the host proxies to it, and only to 127.0.0.1; nothing else should reach it. Hostinger's template picks a random port at deployment and publishes it on all interfaces, so its web interface opens at the VPS's address and that port; after this change, open the web interface through the Serve address from a device on your tailnet instead. Set up: in its compose file, edit the OpenClaw service's existing `ports:` entry for the gateway so it starts with `127.0.0.1:`. Don't add a second entry for the same port: the container then won't start ("address already in use"). Apply it with `docker compose up -d` in that file's folder, because a restart keeps the old ports. Publish no port on all interfaces: Docker's rules can bypass ufw | `p=$(docker port "$OC" "$PORT" 2>/dev/null); [ -z "$p" ] && echo "not published" \|\| { echo "$p" \| grep -vq '^127\.0\.0\.1:' && echo "also on other interfaces" \|\| echo "loopback only"; }` |
+| A Tailscale Serve HTTPS route to the gateway, e.g. port 18443 | Gives the phone a `wss://` URL inside your tailnet. Set up: `tailscale serve --bg --https=18443 http://127.0.0.1:$PORT`; if HTTPS isn't on for the tailnet, it prints a link to turn it on. `tailscale serve status` shows the URL: save it with `wss://` in place of `https://`. Serve answers 502 when nothing listens at its target | `tailscale serve status --json \| grep -q '"18443"' && echo "route present" \|\| echo "no route"`; `tailscale serve status --json \| grep -oE '127\.0\.0\.1:[0-9]+'` shows only the port it forwards to |
+| Tailscale Serve's address in `gateway.trustedProxies` | Without it the gateway refuses every connection that comes through Serve (decision 49), and the app's pairing screen says so. The address is the Docker network's gateway, as the container sees Serve's connections; add it without removing the entries already there | `docker exec "$OC" openclaw config get gateway.trustedProxies --json 2>/dev/null \| docker exec -i "$OC" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)}catch{}console.log(Array.isArray(v)?"trustedProxies: "+v.length+" entries":"trustedProxies not set")})'` prints a count, never the addresses |
 | A vision model for images (`agents.defaults.imageModel`) | Photos from the glasses need a model that can see | `docker exec "$OC" openclaw config get agents.defaults.imageModel` is not empty |
 | The ops dashboard MCP server connected | Dashboard voice commands go through OpenClaw's existing tools | `docker exec "$OC" openclaw mcp status` lists it as healthy |
 
-If the container's port isn't 18789, read it first with `openclaw config get gateway.port` and use that number. Decide separately whether the gateway should stay reachable through Traefik on the public internet; the fork never uses that route.
+Decide separately whether the gateway should stay reachable through Traefik on the public internet; the fork never uses that route.
 
 **Where each secret lives**
 
@@ -681,13 +681,13 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Twelve Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phase 1 is done; 2.3 comes next, then 3.2.
+Thirteen Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phase 1 is done. Session 2.3's build failed D13 and D27, so session 2.4 fixes them and the other chat problems found on the phone before gate 2 is retested; 3.2 follows.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
 | 0 · Prerequisites, done by you | The checklist in section 3; no Claude Code session yet | Section 3 verified; `PLAN.md` and `CLAUDE.md` on `main` |
 | 1 · Foundation | 1.1 fork and CI · 1.2 TestFlight · 1.3 toolkit and Diagnostics | TestFlight build installs; glasses register; logs export |
-| 2 · OpenClaw connection | 2.1 protocol core · 2.2 gateway client and contract test · 2.3 app client | Paired, typed chat streams; D2 to D4 and D13 pass |
+| 2 · OpenClaw connection | 2.1 protocol core · 2.2 gateway client and contract test · 2.3 app client · 2.4 chat fixes | Paired, typed chat streams; D2 to D4 and D13 pass |
 | 3 · Voice and Pocket mode | 3.1 voice logic · 3.2 voice in the app · 3.3 Pocket mode | Wake, latency and pocket targets met; D5 to D11, D14, D15 pass |
 | 4 · Camera and dashboard | 4.1 photos and glasses state · 4.2 voice skill and dashboard | Photos and dashboard by voice: D12, D16, D17 pass |
 | 5 · Hardening | 5.1 hardening · 5.2 experiments, only if the data asks | v1 done: every device test in `DEVICE-TESTS.md` passes on the same build |
@@ -993,6 +993,7 @@ open a PR. Nothing to test on the phone this session.
     2. Check the Tailscale Serve route from section 3, and that Tailscale is connected on the iPhone.
     3. Have the Serve URL and the shared token ready in your password manager. They go into the app on the phone, never into chat.
 - Done when (gate 2): D2, D3, D4 and D13 pass using typed chat, and the contract test is green.
+- Status: done in PR #11, merged on 15 December 2026. Its TestFlight build 2.14.0 (3.1), from commit `320936d`, passed D1, D2, D3 (restart), D4, D20, D26 and D28 on 18 to 20 December. It failed D13 and D27: a reply that finishes while the app is disconnected comes back as "reply unavailable", and D27 passed only when the reply was still streaming on return. The phone also showed two more gaps: replies the agent sends with OpenClaw's message tool never appear in the Chat tab, and Markdown shows as plain text. Session 2.4 fixes all of these, so gate 2 waits for its build.
 
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 6, 7 ("Background and lock
@@ -1030,6 +1031,58 @@ TestFlight run until "UPLOAD SUCCEEDED"; if signing fails or App Store
 Connect refuses the build, show me the error and stop. Then give me the
 pairing steps for the phone and the VPS commands, each printing only what
 I need, and list only the device tests this build can pass.
+```
+
+**Session 2.4 · Chat fixes from the phone**
+
+- Goal: every reply reaches the Chat tab, including one that finishes while the app is disconnected and one the agent sends with the message tool, and replies show formatted.
+- Done when (gate 2): D13 and D27 pass with a reply over 8,000 characters that finishes while the app is away, the new device tests for message-tool replies and Markdown pass, D3 passes for the update, D2 and D4 still pass, and the contract test is green.
+
+```
+Read CLAUDE.md, docs/fork/PLAN.md sections 7 and 12, decisions 84 to
+90, and docs/fork/DEVICE-TESTS.md. I've replaced docs/fork/PLAN.md with
+the updated plan; include it in this branch's first commit. On a branch
+named s2.4-chat-fixes:
+
+1. Record build 3.1's results in DEVICE-TESTS.md: D1, D2, D3 (restart),
+   D4, D20, D26 and D28 passed; D13 and D27 failed with "reply
+   unavailable"; D27 passed only when I came back while the reply was
+   still streaming.
+2. Before changing the reducer, capture the frames OpenClaw 2026.11.3
+   sends for each case below from a throwaway gateway, and test each
+   case with them:
+   - a reply over 8,000 characters that finishes while the app is
+     disconnected (D13, D27);
+   - a reply the agent sends with the message tool (no channel, no
+     target), often after exec calls to count words, ending its own run
+     without text, sometimes followed by a short message;
+   - a final whose message has empty content and openclawDisplayContent.
+3. Recovery: fetch any message cut short in chat.history (8,000
+   characters by default) whole with chat.message.get, as OpenClaw's
+   packages/gateway-client/src/run-recovery-text.ts does. Show "reply
+   unavailable" only when the reply really isn't there.
+4. Subscribe to the chat session's messages (sessions.messages.subscribe)
+   and show assistant messages from session.message that the live stream
+   didn't already show, once each. Reconcile them from chat.history after
+   reconnecting.
+5. Read openclawDisplayContent before content, as OpenClaw's own readers
+   do, and never let a final with no text erase text that already
+   streamed. If a run ends with no text and nothing else arrives, say so
+   under the question.
+6. Render the agent's Markdown in Chat and History (at least bold,
+   italics, code, links, headings and lists).
+7. Log the shape of each ended reply and session message (block types
+   and lengths) as public, never the text.
+8. Add device tests to DEVICE-TESTS.md: a reply sent with the message
+   tool, Markdown, and D13 and D27 with a reply over 8,000 characters
+   that finishes while the app is away. Give a prompt that reliably gets
+   such a reply.
+
+Push, watch CI until green and open a PR. After I merge, watch the
+TestFlight run until "UPLOAD SUCCEEDED"; if signing fails or App Store
+Connect refuses the build, show me the error and stop. Then list only
+the device tests this build can pass, starting with D3's second half
+(installing an update), then D13 and D27.
 ```
 
 **Phase 3 · Voice and Pocket mode**
@@ -1078,39 +1131,52 @@ and the contract job until green, and open a PR.
 **Session 3.2 · Voice in the app, phone in hand**
 
 - Goal: the full voice loop with the app open: wake, capture, send, a spoken streamed reply, barge-in and follow-up.
-- You first: download an enhanced English (India) voice in iOS Settings → Accessibility → Spoken Content → Voices.
-- Done when: D5, D6, D7, D10 and D11 pass with the app open.
+- You first: in iOS Settings → Accessibility → Read & Speak (Spoken Content on older iOS) → Voices → English (India), download the best voice on offer. Some, such as iOS 26's Aman and Tara, come only in standard quality.
+- Done when: D5, D6, D7, D10, D11 and D21 pass with the app open.
 
 ```
-Read CLAUDE.md and docs/fork/PLAN.md sections 7, 9 and 12. On a branch
-named s3.2-voice-app:
+Read CLAUDE.md, docs/fork/PLAN.md sections 7, 9 and 12, and decisions 75
+and 76 (logging), 84 (the connection in the background), 85 (where
+replies show) and those from session 2.4. On a branch named s3.2-voice-app:
 
 1. OnDeviceRecognizer: SpeechAnalyzer with SpeechTranscriber in en-IN when
    supported, else en-US, reusing upstream's meeting-notes engine and its
    model download. If SpeechTranscriber isn't available (isAvailable,
    supportedLocales), use DictationTranscriber; then fall back to the older
    recognizer with requiresOnDeviceRecognition. If none runs on the
-   device, say so and don't listen. Prime it with section 7's vocabulary list, editable in
-   settings.
-2. PocketModeController driving the OVCore state machine; Silero end of turn
-   with a grace-period setting (default 0.7 s); a follow-up window of about
-   6 s.
+   device, say so and don't listen. Prime it with section 7's vocabulary
+   list, editable in settings.
+2. PocketModeController driving the OVCore state machine, with section 7's
+   wake phrase (default "Hey Jarvis", editable in settings, in place of
+   upstream's "Ok Vision"); Silero end of turn with a grace-period setting
+   (default 0.7 s); a follow-up window of about 6 s. Set GatewayService's
+   isVoiceSessionActive while it runs (decision 84).
 3. Audio: keep upstream's playAndRecord and voiceChat session; prefer the
    glasses as input whenever connected; show the active input; earcons for
    armed, captured, sent, error and pairing needed.
 4. SentenceSpeaker: Apple's speech synthesis with the best installed en-IN
-   voice, speaking each sentence as it streams in. Barge-in (the wake phrase,
-   or speech longer than about 600 ms) stops playback and calls chat.abort.
+   voice, chosen from speechVoices() by quality (on iOS 26,
+   AVSpeechSynthesisVoice(language:) can ignore the voice chosen in
+   Settings), speaking each sentence as GatewayService streams it in (the
+   Voice tab still waits for the whole reply today). Barge-in (the wake
+   phrase, or speech longer than about 600 ms) stops playback and aborts
+   the run through GatewayService. If the agent answers with the message
+   tool, speak that message. Strip Markdown before speaking.
 5. Per-stage timings in Diagnostics: end of speech, sent, first delta, first
-   audio.
-6. Draft docs/fork/openclaw/glasses-voice/SKILL.md from section 9, and tell
-   me how to install it on the VPS and give the glasses session a fast
-   model. Check OpenClaw's docs at .openclaw-version first; if a skill or a
-   model can't be scoped to one session, propose a dedicated agent and say
-   what changes in the app.
+   audio. Transcripts reach OCLog only as .private.
+6. Draft docs/fork/openclaw/glasses-voice/SKILL.md from section 9 (it tells
+   the agent to answer in its reply, in plain spoken sentences without
+   Markdown, not with the message tool), and tell me how to install it on
+   the VPS and give the glasses session a fast model. Check OpenClaw's
+   docs at .openclaw-version first; if a skill or a model can't be scoped
+   to one session, propose a dedicated agent and say what changes in the
+   app.
 
 Voice only needs to work with the app open in this session. Push, watch CI
-until green, open a PR, and list the device tests I should run.
+until green and open a PR. After I merge, watch the TestFlight run until
+"UPLOAD SUCCEEDED"; if signing fails or App Store Connect refuses the
+build, show me the error and stop. Then list only the device tests this
+build can pass.
 ```
 
 **Session 3.3 · Pocket mode, phone locked**
