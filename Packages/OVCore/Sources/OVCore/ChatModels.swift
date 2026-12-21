@@ -276,6 +276,11 @@ public struct ChatInFlightRun: Codable, Sendable, Equatable {
 public struct ChatMessage: Sendable, Equatable {
     public let role: String?
     public let text: String
+    /// The text of its `text` or `content`, `openclawDisplayContent` aside. It differs from `text`
+    /// only when a display list was read: a live final's display list is the live bubble's tail,
+    /// which the gateway empties once it has published the message, while `content` holds the
+    /// whole reply (docs/fork/DECISIONS.md 98).
+    public let contentText: String
     /// The run that wrote it: `__openclaw.runId`.
     public let runId: String?
     /// The gateway's id for it: `__openclaw.id`.
@@ -296,7 +301,8 @@ public struct ChatMessage: Sendable, Equatable {
     /// Two messages are equal when they say the same thing; the shape, kept only for the log, is
     /// left out.
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.role == rhs.role && lhs.text == rhs.text && lhs.runId == rhs.runId && lhs.messageId == rhs.messageId
+        lhs.role == rhs.role && lhs.text == rhs.text && lhs.contentText == rhs.contentText
+            && lhs.runId == rhs.runId && lhs.messageId == rhs.messageId
             && lhs.isTruncated == rhs.isTruncated && lhs.isStreamSegment == rhs.isStreamSegment
             && lhs.seq == rhs.seq && lhs.idempotencyKey == rhs.idempotencyKey
     }
@@ -304,6 +310,7 @@ public struct ChatMessage: Sendable, Equatable {
     public init(
         role: String?,
         text: String,
+        contentText: String? = nil,
         runId: String? = nil,
         messageId: String? = nil,
         isTruncated: Bool = false,
@@ -314,6 +321,7 @@ public struct ChatMessage: Sendable, Equatable {
     ) {
         self.role = role
         self.text = text
+        self.contentText = contentText ?? text
         self.runId = runId
         self.messageId = messageId
         self.isTruncated = isTruncated
@@ -404,7 +412,8 @@ public struct ChatEvent: Decodable, Sendable, Equatable {
 /// an object read from `openclawDisplayContent` when it's a list (what the Control UI shows, even
 /// when it's explicitly empty), else its `text` string, else its `content`, a string or a list of
 /// parts. Bare strings and parts typed `text`, `output_text` or `input_text` (or untyped) count.
-/// Any other value isn't a message, and reads as nil. Ported from OpenClaw 2026.11.3's
+/// `contentText` is read the same way without the display list. Any other value isn't a message,
+/// and reads as nil. Ported from OpenClaw 2026.11.3's
 /// src/shared/assistant-display-content.ts and run-recovery-text.ts (MIT; see
 /// THIRD_PARTY_NOTICES.md).
 struct LenientChatMessage: Decodable {
@@ -439,23 +448,29 @@ struct LenientChatMessage: Decodable {
         let content = LenientParts(container, key: .content)
         let display = LenientParts(container, key: .displayContent)
         let textField = try? container.decodeIfPresent(String.self, forKey: .text)
+        let contentText: String
+        let contentSource: ChatMessageShape.Source
+        if let textField {
+            contentText = textField
+            contentSource = .text
+        } else if case let .string(string) = content {
+            contentText = string
+            contentSource = .content
+        } else if case let .parts(parts) = content {
+            contentText = LenientParts.text(of: parts)
+            contentSource = .content
+        } else {
+            contentText = ""
+            contentSource = .none
+        }
         let text: String
         let source: ChatMessageShape.Source
         if case let .parts(parts) = display {
             text = LenientParts.text(of: parts)
             source = .displayContent
-        } else if let textField {
-            text = textField
-            source = .text
-        } else if case let .string(string) = content {
-            text = string
-            source = .content
-        } else if case let .parts(parts) = content {
-            text = LenientParts.text(of: parts)
-            source = .content
         } else {
-            text = ""
-            source = .none
+            text = contentText
+            source = contentSource
         }
         let metadata = try? container.decodeIfPresent(LenientMessageMetadata.self, forKey: .metadata)
         let fallback = try? container.decodeIfPresent(LenientMessageMetadata.self, forKey: .streamFallback)
@@ -463,6 +478,7 @@ struct LenientChatMessage: Decodable {
         message = ChatMessage(
             role: role,
             text: text,
+            contentText: contentText,
             runId: metadata?.runId,
             messageId: metadata?.id,
             isTruncated: isTruncated,

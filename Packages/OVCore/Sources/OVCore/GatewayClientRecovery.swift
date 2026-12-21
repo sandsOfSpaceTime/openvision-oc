@@ -1,9 +1,10 @@
 // OpenVision OC - GatewayClientRecovery.swift
 // What GatewayClient does about replies and messages the live stream didn't show
 // (docs/fork/DECISIONS.md 91 to 93):
-// - a run that ended while the socket was down: its reply from chat.history, paged back and with
-//   each cut message fetched whole with chat.message.get, ported from OpenClaw 2026.11.3's
-//   packages/gateway-client/src/run-recovery-text.ts (MIT; see THIRD_PARTY_NOTICES.md);
+// - a run that ended while the socket was down: its reply from chat.history, paged back to the
+//   run's own turn and with each cut message fetched whole with chat.message.get, ported from
+//   OpenClaw 2026.11.3's packages/gateway-client/src/run-recovery-text.ts (MIT; see
+//   THIRD_PARTY_NOTICES.md);
 // - the session's own messages, from session.message and from chat.history after a reconnect or a
 //   history reset, each reported once and whole;
 // - a run that ended with no text: its messages, or that it left none.
@@ -59,7 +60,10 @@ extension GatewayClient {
     }
 
     /// run-recovery-text.ts: pages of 200 back through the history, at most 10, in one session;
-    /// the run's assistant messages, each id once, the cut ones fetched whole.
+    /// the run's assistant messages, each id once, the cut ones fetched whole. Unlike
+    /// run-recovery-text.ts, which pages until nothing older is left, it stops at the page that
+    /// holds the run's own turn: nothing the run wrote is older than its turn, and a long session
+    /// would otherwise run out of pages (docs/fork/DECISIONS.md 97).
     func recover(_ runId: String, linkId: Int) async -> GatewayRecoveryOutcome {
         var offset: Int?
         var sessionId: String?
@@ -87,9 +91,10 @@ extension GatewayClient {
             sessionId = page.sessionId ?? sessionId
             let replies = page.messages.filter { $0.isReply(of: runId) }
             pages.insert(replies, at: 0)
+            let holdsTurn = page.messages.contains { $0.isTurn(of: runId) }
             // The run's turn, or any message of its own (a tool call has no text), proves it ran.
-            turnSeen = turnSeen || !replies.isEmpty || page.messages.contains { $0.isTurn(of: runId) }
-            guard page.hasMore else {
+            turnSeen = turnSeen || !replies.isEmpty || holdsTurn
+            guard page.hasMore, !holdsTurn else {
                 complete = true
                 break
             }

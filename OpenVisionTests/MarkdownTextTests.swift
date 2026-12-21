@@ -1,7 +1,8 @@
 // OpenVision OC - MarkdownTextTests.swift
-// The agent's Markdown (docs/fork/DECISIONS.md 94): blocks from Apple's parser, tappable link
-// schemes, no images, line breaks kept, History's preview, and parsing throttled while a reply
-// grows.
+// The agent's Markdown (docs/fork/DECISIONS.md 94, 99 and 100): blocks from Apple's parser,
+// tappable link schemes and the address of a link that isn't, inline code's background, no images,
+// line breaks kept, History's preview, blocks ready the first time a message is drawn, and parsing
+// throttled while a reply grows.
 
 import Foundation
 import XCTest
@@ -57,9 +58,28 @@ final class MarkdownTextTests: XCTestCase {
         let links = blocks.flatMap { $0.content.runs.compactMap(\.link) }
         XCTAssertEqual(links.map(\.scheme), ["https", "http", "mailto"])
         let shown = blocks.map(text).joined()
-        XCTAssertTrue(shown.contains("phone"))
-        XCTAssertTrue(shown.contains("script"))
-        XCTAssertFalse(shown.contains("tel:"))
+        XCTAssertTrue(shown.contains("phone (tel:123)"))
+        XCTAssertTrue(shown.contains("script (javascript:alert(1))"))
+        XCTAssertTrue(shown.contains("file (file:///etc/hosts)"))
+        XCTAssertFalse(shown.contains("web ("))
+    }
+
+    func testALinkThatCantBeTappedShowsItsAddressOnce() {
+        let named = MarkdownBlocks.parse("Call the [phone link](tel:+10000000000) now")
+        XCTAssertEqual(named.map(text), ["Call the phone link (tel:+10000000000) now"])
+        XCTAssertTrue(named.allSatisfy { block in block.content.runs.allSatisfy { $0.link == nil } })
+        // A link whose text is its address isn't spelled out twice.
+        XCTAssertEqual(MarkdownBlocks.parse("<tel:+10000000000>").map(text), ["tel:+10000000000"])
+    }
+
+    func testInlineCodeHasABackground() throws {
+        let block = try XCTUnwrap(MarkdownBlocks.parse("Run `swift test` now").first)
+        let code = block.content.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
+        XCTAssertEqual(code.map { String(block.content[$0.range].characters) }, ["swift test"])
+        let background = AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self
+        XCTAssertTrue(code.allSatisfy { $0[background] == MarkdownBlocks.codeBackground })
+        let plain = block.content.runs.filter { $0.inlinePresentationIntent?.contains(.code) != true }
+        XCTAssertTrue(plain.allSatisfy { $0[background] == nil })
     }
 
     func testImagesNeverLoad() {
@@ -96,6 +116,17 @@ final class MarkdownTextTests: XCTestCase {
     func testHistoryPreviewStripsOnlyTheAgentsMarkdown() {
         XCTAssertEqual(HistoryMessageText.preview(Message(role: .assistant, content: "**Hi** there")), "Hi there")
         XCTAssertEqual(HistoryMessageText.preview(Message(role: .user, content: "**Hi** there")), "**Hi** there")
+    }
+
+    @MainActor
+    func testAMessageHasItsBlocksTheFirstTimeItIsDrawn() {
+        // Build 4.1 drew each row empty and filled it in later, which moved the list under you.
+        let text = "# Day one\n\nA walk in Fort Kochi"
+        XCTAssertEqual(MarkdownText.blocks(for: text, isStreaming: false, latest: nil).count, 2)
+        XCTAssertEqual(MarkdownText.blocks(for: text, isStreaming: true, latest: nil).count, 2)
+        // While the reply grows, its latest parse shows until the next one.
+        let earlier = MarkdownBlocks.parse("# Day")
+        XCTAssertEqual(MarkdownText.blocks(for: text, isStreaming: true, latest: earlier), earlier)
     }
 
     func testAGrowingReplyIsParsedAtMostOncePerInterval() {

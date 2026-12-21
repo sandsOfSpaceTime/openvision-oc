@@ -216,6 +216,41 @@ struct GatewayClientChatTests {
         }
     }
 
+    @Test("A recorded run whose last deltas never came ends with the final's content, and the log says so")
+    func runCutShortFromFrames() async throws {
+        let harness = try ClientHarness()
+        let socket = try await harness.paired()
+        let recorded = try JSONSerialization.jsonObject(with: Fixtures.data("frames/chat-run.json"))
+        var frames = try #require(recorded as? [[String: Any]])
+        // The gateway's throttle can leave a reply's last words unsent (build 4.1's log): leave out
+        // the last five words' deltas, and number the frames as one socket would have sent them.
+        let words = frames.indices.filter { index in
+            let payload = frames[index]["payload"] as? [String: Any]
+            return payload?["state"] as? String == "delta" && !((payload?["deltaText"] as? String) ?? "").isEmpty
+        }
+        for index in words.suffix(5).reversed() {
+            frames.remove(at: index)
+        }
+        let firstSeq = try #require(frames.first?["seq"] as? Int)
+        for index in frames.indices {
+            frames[index]["seq"] = firstSeq + index
+        }
+        for frame in frames {
+            socket.deliver(Frames.json(frame))
+        }
+        var streamed = ""
+        var reply = await harness.log.nextReply()
+        while case let .text(_, text) = reply {
+            streamed = text.isEmpty ? streamed : text
+            reply = await harness.log.nextReply()
+        }
+        let answer = Fixtures.cannedAnswer
+        #expect(reply.withoutShape == .ended(runId: "test-run-1", outcome: .final, text: answer))
+        #expect(streamed.count < answer.count)
+        let note = "; took the content, \(streamed.count) characters had streamed"
+        #expect(reply.shape?.description.hasSuffix(note) == true)
+    }
+
     @Test("After a drop, history's run is adopted first and live frames finish it, nothing doubled")
     func reconnectHistoryFirst() async throws {
         let harness = try ClientHarness()

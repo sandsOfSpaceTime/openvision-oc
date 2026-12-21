@@ -52,6 +52,38 @@ struct GatewayClientRecoveryTests {
         try await harness.expectNoMoreReplies(socket: next, count: 2)
     }
 
+    @Test("In a long session, recovery stops at the page that holds the run's turn (build 4.1's D13 and D27)")
+    func recoveryStopsAtTheTurn() async throws {
+        let harness = try ClientHarness()
+        // The recorded page, as if older history went on for more than 10 pages.
+        var page = try Frames.object("chat-history-truncated.json")
+        var payload = try Frames.dictionary(page["payload"])
+        payload["hasMore"] = true
+        payload["nextOffset"] = 17
+        page["payload"] = payload
+        try await harness.droppedWhileFollowing(runId: "test-run-6", first: { id in
+            Frames.reply(page, id: id, keeping: { Frames.seq(of: $0) < 17 })
+        })
+        let next = try await harness.connect(1, history: { Frames.reply(page, id: $0) })
+        let lookup = try await next.nextRequest()
+        #expect(lookup.method == GatewayMethod.chatHistory)
+        #expect(lookup.params["offset"] == nil)
+        next.deliver(Frames.reply(page, id: lookup.id))
+        // The run's turn is on this page, so nothing older is read: the cut reply is fetched whole.
+        let get = try await next.nextRequest()
+        #expect(get.method == GatewayMethod.chatMessageGet)
+        let whole = try Frames.object("chat-message-get.json")
+        next.deliver(Frames.reply(whole, id: get.id))
+        let reply = await harness.log.nextReply()
+        #expect(reply.withoutShape == .ended(
+            runId: "test-run-6",
+            outcome: .final,
+            text: try Frames.text(of: Frames.messageOf(whole))
+        ))
+        #expect(reply.shape?.description.hasSuffix("fetched whole 1") == true)
+        try await harness.expectNoMoreReplies(socket: next, count: 2)
+    }
+
     @Test("Recovery pages back with offset until hasMore is false, and joins the run's messages oldest first")
     func recoveryPagesBack() async throws {
         let harness = try ClientHarness()

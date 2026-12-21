@@ -96,13 +96,22 @@ public struct ChatReplyShape: Sendable, Equatable, CustomStringConvertible {
         case unavailable(reason: String)
     }
 
-    public let source: Source
-    /// True when the event carried no text and the text that had streamed was kept.
-    public let keptStreamedText: Bool
+    /// What an event whose message showed no text ended with (docs/fork/DECISIONS.md 93 and 98).
+    public enum Fallback: Sendable, Equatable {
+        /// The text that had streamed.
+        case streamedText
+        /// The message's content, which carries on from the `streamedLength` characters that had
+        /// streamed.
+        case content(streamedLength: Int)
+    }
 
-    public init(source: Source, keptStreamedText: Bool = false) {
+    public let source: Source
+    /// Nil when the reply's text came from where `source` says.
+    public let fallback: Fallback?
+
+    public init(source: Source, fallback: Fallback? = nil) {
         self.source = source
-        self.keptStreamedText = keptStreamedText
+        self.fallback = fallback
     }
 
     public var description: String {
@@ -115,6 +124,13 @@ public struct ChatReplyShape: Sendable, Equatable, CustomStringConvertible {
         case let .unavailable(reason):
             "unavailable: \(reason)"
         }
-        return keptStreamedText ? found + "; kept the streamed text" : found
+        return switch fallback {
+        case nil:
+            found
+        case .streamedText:
+            found + "; kept the streamed text"
+        case let .content(streamedLength):
+            found + "; took the content, \(streamedLength) characters had streamed"
+        }
     }
 }

@@ -2,10 +2,12 @@
 // The agent's Markdown in Chat and History (docs/fork/DECISIONS.md 94): Apple's own parser,
 // AttributedString(markdown:) with full syntax, its runs grouped into blocks by presentationIntent.
 // Headings, lists (nested ones indented), code blocks, quotes and paragraphs with their bold,
-// italics, inline code and links. Only http, https and mailto links can be tapped; any other link
-// shows as plain text, and images never load. A single newline is a line break, as in chat apps,
-// so a poem keeps its lines. While a reply grows it is parsed again at most a few times a second,
-// then once more when it ends.
+// italics, inline code on a light background, and links. Only http, https and mailto links can be
+// tapped; any other link shows as plain text with its address after it, and images never load
+// (decision 100). A single newline is a line break, as in chat apps, so a poem keeps its lines.
+// While a reply grows it is parsed again at most a few times a second, then once more when it
+// ends. A message's blocks are worked out as it is drawn, so a row in a lazy list has its height
+// from its first layout (decision 99).
 
 import Foundation
 import SwiftUI
@@ -32,6 +34,8 @@ struct MarkdownBlock: Equatable, Identifiable {
 enum MarkdownBlocks {
     /// The link schemes that can be tapped.
     static let tappableSchemes: Set<String> = ["http", "https", "mailto"]
+    /// Behind inline code: a light tint of the text colour, so it stands out in light and dark mode.
+    static let codeBackground = Color.primary.opacity(0.1)
 
     /// `text`'s blocks, or one plain paragraph when it can't be parsed.
     static func parse(_ text: String) -> [MarkdownBlock] {
@@ -146,13 +150,13 @@ enum MarkdownBlocks {
                 marker = ""
             }
         }
-        var cleaned = content
+        var cleaned = untappableLinksSpelledOut(content)
         for run in cleaned.runs {
-            if let url = run.link, !isTappable(url) {
-                cleaned[run.range].link = nil
-            }
             if run.imageURL != nil {
                 cleaned[run.range].imageURL = nil
+            }
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                cleaned[run.range][AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = codeBackground
             }
         }
         if kind == .code {
@@ -161,6 +165,24 @@ enum MarkdownBlocks {
             }
         }
         return MarkdownBlock(id: id, kind: kind, marker: marker, depth: depth, isQuote: isQuote, content: cleaned)
+    }
+
+    /// `content` with each link that can't be tapped made plain, its address after its text, as in
+    /// "phone link (tel:+10000000000)"; a link whose text is its address shows once.
+    private static func untappableLinksSpelledOut(_ content: AttributedString) -> AttributedString {
+        var result = AttributedString()
+        for (link, range) in content.runs[\.link] {
+            var piece = AttributedString(content[range])
+            if let link, !isTappable(link) {
+                piece.link = nil
+                let address = link.absoluteString
+                if String(piece.characters).trimmingCharacters(in: .whitespaces) != address {
+                    piece += AttributedString(" (\(address))")
+                }
+            }
+            result += piece
+        }
+        return result
     }
 }
 
@@ -209,38 +231,57 @@ struct MarkdownText: View {
     /// True while the reply grows: it is then parsed at most once per `MarkdownThrottle.interval`.
     var isStreaming = false
 
-    @State private var blocks: [MarkdownBlock] = []
-    @State private var parsedText: String?
+    /// A growing reply's latest parse, and the text it waits to parse.
+    @State private var latest: [MarkdownBlock]?
+    @State private var growing = ""
     @State private var throttle = MarkdownThrottle()
     @State private var pending: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(blocks) { block in
+            ForEach(shownBlocks) { block in
                 MarkdownBlockView(block: block)
             }
         }
-        .onAppear { refresh() }
-        .onChange(of: text) { refresh() }
-        .onChange(of: isStreaming) { refresh() }
+        .onChange(of: text) {
+            growing = text
+            refresh()
+        }
+        .onChange(of: isStreaming) {
+            growing = text
+            refresh()
+        }
         .onDisappear {
             pending?.cancel()
             pending = nil
         }
     }
 
+    private var shownBlocks: [MarkdownBlock] {
+        Self.blocks(for: text, isStreaming: isStreaming, latest: latest)
+    }
+
+    /// What a message shows, worked out as it is drawn so the row is the right height from its first
+    /// layout: a finished message's blocks from the cache, a growing one's latest parse, or a fresh
+    /// parse until there is one.
+    static func blocks(for text: String, isStreaming: Bool, latest: [MarkdownBlock]?) -> [MarkdownBlock] {
+        guard isStreaming else { return MarkdownCache.blocks(for: text) }
+        return latest ?? MarkdownBlocks.parse(text)
+    }
+
+    /// While the reply grows, parses it again at most once per `MarkdownThrottle.interval`.
     private func refresh() {
-        guard parsedText != text else { return }
         guard isStreaming else {
             pending?.cancel()
             pending = nil
-            show(MarkdownCache.blocks(for: text))
+            latest = nil
             return
         }
         guard pending == nil else { return }
         let delay = throttle.delay(at: .now)
-        if delay == .zero {
-            show(MarkdownBlocks.parse(text))
+        guard delay > .zero else {
+            latest = MarkdownBlocks.parse(growing)
+            throttle.parsed(at: .now)
             return
         }
         pending = Task { @MainActor in
@@ -249,12 +290,6 @@ struct MarkdownText: View {
             pending = nil
             refresh()
         }
-    }
-
-    private func show(_ parsed: [MarkdownBlock]) {
-        blocks = parsed
-        parsedText = text
-        throttle.parsed(at: .now)
     }
 }
 

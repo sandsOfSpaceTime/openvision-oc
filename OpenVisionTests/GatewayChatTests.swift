@@ -1,7 +1,9 @@
 // OpenVision OC - GatewayChatTests.swift
 // The typed chat and the voice screen's adapter against a scripted gateway (docs/fork/PLAN.md
-// sections 6 and 12; decisions 85, 92 and 93): one growing reply, stop, send again, each reply to
-// whoever asked, a message the agent sends with the message tool, and a run that leaves nothing.
+// sections 6 and 12; decisions 85, 92, 93 and 98): one growing reply, stop, send again, each reply
+// to whoever asked, a message the agent sends with the message tool, a run that leaves nothing, and
+// a reply whose stream stopped short. ChatScrollPlaceTests: when the list goes back to its end
+// (decision 99).
 
 import OVCore
 import XCTest
@@ -131,6 +133,23 @@ final class GatewayChatTests: XCTestCase {
         XCTAssertEqual(chat.transcript.messages.map(\.text), ["Send me a haiku", haiku, "Thanks", "You're welcome."])
     }
 
+    func testAReplyWhoseStreamStoppedShortShowsOnceAndWhole() async throws {
+        // Build 4.1's D30: the deltas stopped short of the reply, the run's own message held all of
+        // it, and the final's display list was empty while its content held the whole reply.
+        let socket = try await rig.connected()
+        let runId = try await ask("Show me a Markdown sample", on: socket)
+        let whole = "# Sample\n\nSome **bold** text, and then the last few words."
+        let cut = String(whole.prefix(24))
+        socket.deliver(Frames.chat(seq: 1, runId: runId, state: "delta", deltaText: cut, snapshot: cut))
+        await rig.eventually("the first words") { chat.transcript.messages.last?.text == cut }
+        rig.deliverMessage(whole, runId: runId, id: "m-1", seq: 2, messageSeq: 9, on: socket)
+        socket.deliver(Frames.chat(seq: 3, runId: runId, state: "delta", deltaText: "", replace: true))
+        socket.deliver(Frames.chat(seq: 4, runId: runId, state: "final", snapshot: whole, display: []))
+        await rig.eventually("the reply ends") { !chat.transcript.isWaitingForReply }
+        XCTAssertEqual(chat.transcript.messages.map(\.text), ["Show me a Markdown sample", whole])
+        XCTAssertEqual(answers, [whole])
+    }
+
     func testARunThatLeavesNothingSaysSoUnderTheQuestion() async throws {
         let socket = try await rig.connected()
         let runId = try await ask("Count the words", on: socket)
@@ -217,5 +236,45 @@ final class GatewayChatTests: XCTestCase {
         } catch {
             guard case AIBackendError.notConfigured = error else { return XCTFail("\(error)") }
         }
+    }
+}
+
+/// When the chat list goes back to its newest message (decision 99). The layout that left Chat blank
+/// on build 4.1 can't be reproduced off the phone (D31 checks it there); these are the rules the list
+/// follows when it settles.
+final class ChatScrollPlaceTests: XCTestCase {
+    /// 2,000 points of messages in an 800-point list, under a 100-point bar and over an 80-point input bar.
+    private func place(offset: CGFloat, content: CGFloat = 2_000) -> ChatScrollPlace {
+        ChatScrollPlace(offset: offset, contentHeight: content, containerHeight: 800, topInset: 100, bottomInset: 80)
+    }
+
+    func testTheEndIsWhereTheNewestMessageMeetsTheInputBar() {
+        XCTAssertEqual(place(offset: 0).endOffset, 1_280)
+        XCTAssertTrue(place(offset: 1_280).isAtEnd)
+        XCTAssertTrue(place(offset: 1_250).isAtEnd, "a little short of the end still counts")
+        XCTAssertFalse(place(offset: 1_000).isAtEnd)
+    }
+
+    func testMessagesThatFitRestAtTheTop() {
+        let short = place(offset: -100, content: 300)
+        XCTAssertEqual(short.endOffset, -100)
+        XCTAssertTrue(short.isAtEnd)
+        XCTAssertFalse(short.needsScrollToEnd(following: true))
+    }
+
+    func testAListRestingPastItsEndAlwaysGoesBack() {
+        // A bubble that got shorter after layout left the list showing nothing but space.
+        let blank = place(offset: 2_400)
+        XCTAssertTrue(blank.isPastEnd)
+        XCTAssertTrue(blank.needsScrollToEnd(following: false))
+        XCTAssertFalse(place(offset: 1_280).isPastEnd)
+    }
+
+    func testTheNewestMessageStaysInViewOnlyWhileYouFollowIt() {
+        // A reply grew, or the keyboard opened, and the end moved out of view.
+        let moved = place(offset: 900)
+        XCTAssertTrue(moved.needsScrollToEnd(following: true))
+        XCTAssertFalse(moved.needsScrollToEnd(following: false), "you scrolled up to read")
+        XCTAssertFalse(place(offset: 1_280).needsScrollToEnd(following: true))
     }
 }

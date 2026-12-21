@@ -57,7 +57,7 @@ commit `847611dc`). Sessions 2.1, 2.2, 2.4 and 3.1 port logic from it into `Pack
 | `Sources/OVCore/ChatReplyRecovery.swift` (session 2.2) | `packages/gateway-client/src/run-recovery-text.ts` |
 | `Sources/OVCore/URLSessionGatewayTransport.swift` (session 2.2) | OpenClawKit's `GatewayWebSocketTransport.swift`: the 16 MiB message limit |
 | `Tests/OVCoreTests/ScriptedTransport.swift` (session 2.2) | the waiters of `FakeGatewayWebSocketTask` in OpenClawKit's `Tests/OpenClawKitTests/GatewayNodeSessionTests.swift` |
-| `Sources/OVCore/GatewayClientRecovery.swift` (session 2.4) | `packages/gateway-client/src/run-recovery-text.ts`: paging `chat.history`, the session check, fetching cut messages with `chat.message.get`, and the reasons a reply is unavailable |
+| `Sources/OVCore/GatewayClientRecovery.swift` (session 2.4) | `packages/gateway-client/src/run-recovery-text.ts`: paging `chat.history` (the fork stops at the run's own turn, decision 97), the session check, fetching cut messages with `chat.message.get`, and the reasons a reply is unavailable |
 | `Sources/OVCore/ChatSessionMessages.swift` (session 2.4) | the payloads of `src/gateway/server-session-events.ts` |
 | `Sources/OVCore/StopCommand.swift` (session 3.1) | `src/auto-reply/reply/abort-trigger-text.ts`: the stop words, verbatim, and their normalisation; `abort-primitives.ts`; `mentions.ts` (`stripStructuralPrefixes`) and `history.ts`; `abort.ts` (`formatAbortReplyText`): the abort notice |
 

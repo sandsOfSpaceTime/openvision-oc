@@ -237,4 +237,53 @@ struct ChatTranscriptTests {
         transcript.apply(.ended(runId: run, outcome: .final, text: "Counting"))
         #expect(shown(transcript) == ["What's on today?", "Counting"])
     }
+
+    // MARK: A stream that stopped short (docs/fork/DECISIONS.md 98; build 4.1's D30)
+
+    @Test("The run's own message, longer than the reply that streamed, takes its place: one bubble, whole")
+    func wholeMessageTakesTheReplysPlace() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.accepted(turn)
+        transcript.apply(.text(runId: run, fullText: "You have two meetings"))
+        // The gateway sends the run's own message just before its final; the stream stopped short.
+        let whole = "You have two meetings today, at 10 and at 3."
+        transcript.apply(message("m-1", whole, run: run))
+        let finished = transcript.apply(.ended(runId: run, outcome: .final, text: "You have two meetings"))
+        #expect(finished.map(\.text) == [whole])
+        #expect(shown(transcript) == ["What's on today?", whole])
+        #expect(roles(transcript) == [.user, .agent])
+        #expect(transcript.messages.last?.status == .complete)
+    }
+
+    @Test("A longer copy of an ended reply fills it in Chat and adds nothing for History")
+    func lateWholeMessageFillsTheReply() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.apply(.text(runId: run, fullText: "You have two"))
+        let ended = transcript.apply(.ended(runId: run, outcome: .final, text: "You have two"))
+        #expect(ended.map(\.text) == ["You have two"])
+        #expect(transcript.apply(message("m-1", "You have two meetings today.", run: run)).isEmpty)
+        #expect(shown(transcript) == ["What's on today?", "You have two meetings today."])
+        // Again, or from a reconnect's reconcile: nothing more.
+        #expect(transcript.apply(message("m-1", "You have two meetings today.", run: run)).isEmpty)
+        #expect(shown(transcript).count == 2)
+    }
+
+    @Test("Only a whole copy from the reply's own run takes its place")
+    func onlyItsOwnWholeCopy() {
+        var transcript = ChatTranscript()
+        transcript.send(turn)
+        transcript.apply(.text(runId: run, fullText: "You have two"))
+        // A message of the run that doesn't start with the reply, and a copy that couldn't be
+        // loaded whole, show after it.
+        transcript.apply(message("m-1", "A note.", run: run))
+        transcript.apply(message("m-2", "You have two meetings, and", run: run, incomplete: true))
+        let finished = transcript.apply(.ended(runId: run, outcome: .final, text: "You have two"))
+        #expect(finished.map(\.text) == ["You have two", "A note.", "You have two meetings, and"])
+        // A longer copy from another run shows on its own.
+        let other = transcript.apply(message("m-3", "You have two meetings today.", run: "other-run"))
+        #expect(other.map(\.text) == ["You have two meetings today."])
+        #expect(shown(transcript).filter { $0 == "You have two" }.count == 1)
+    }
 }
