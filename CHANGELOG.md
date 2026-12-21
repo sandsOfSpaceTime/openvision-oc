@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Fix · Chat replies from build 4.1's device tests (2026-12-21)
+
+#### Fixed
+- A long reply that finished while the app was away or offline still ended as "reply unavailable" (D13 and D27 on build 4.1): recovery paged back until nothing older was left and ran out of pages in a long session. It now stops at the page that holds the run's own turn (decision 97)
+- A reply showed twice, the first copy cut off (D30 on build 4.1): the stream can stop short of the final, whose display list is empty while its content holds the whole reply. A final now ends with its content when that carries on from what streamed, and the run's own message, when it starts with the reply's text, takes the reply's place instead of adding a bubble (decision 98)
+- Chat was sometimes blank until you scrolled up: messages now have their Markdown blocks the first time they're drawn, and the list goes back to its newest message while you're reading it, or whenever it rests past its end (decision 99)
+
+#### Changed
+- Inline code has a light background, and a link that can't be tapped shows its address after its text (decision 100)
+- Diagnostics says whether an empty final kept the streamed text or took its content, and how much had streamed
+- Build 4.1's results in the device tests' run log; D30 checks the new Markdown details, and D31 checks that Chat stays on the newest message
+- Decisions 97 to 100
+
 ### Session 2.4 · Chat fixes from the phone (2026-12-20)
 
 #### Added
