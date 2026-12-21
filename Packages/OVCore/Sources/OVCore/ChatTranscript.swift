@@ -4,9 +4,10 @@
 // one message however often the gateway or a reconnect repeats it. The session's own messages
 // (docs/fork/DECISIONS.md 92 and 93) show once each, by id. One that arrives while its run is
 // going on waits for the run to end, since the gateway sends every reply's own message too, just
-// before its final: one whose text the run's reply showed never shows, and the others take their
-// place by when they came, before the reply's text if none had streamed yet, else after it. An
-// end with no text leaves no empty bubble, and a run that left nothing says so under the question.
+// before its final: one whose text the run's reply showed never shows, one that starts with the
+// reply's text and goes on is the whole reply and takes its place (decision 98), and the others take
+// their place by when they came, before the reply's text if none had streamed yet, else after it.
+// An end with no text leaves no empty bubble, and a run that left nothing says so under the question.
 
 import Foundation
 
@@ -191,6 +192,9 @@ public struct ChatTranscript: Sendable, Equatable {
                 messages[index].status = .failed(reason ?? Self.unexplainedFailure)
             }
         }
+        if outcome == .final || outcome == .aborted, !StopCommand.isAbortNotice(text) {
+            takeWhole(runId, at: index)
+        }
         let ended = messages[index]
         // For the history, in the order they show.
         let finished = release(runId, reply: ended.text) + [ended]
@@ -223,6 +227,14 @@ public struct ChatTranscript: Sendable, Equatable {
         if let reply, Self.repeats(message.text, reply.text) {
             return []
         }
+        // A longer copy of its run's ended reply, whose stream stopped short: Chat shows it whole in
+        // the reply's place. History keeps what the reply ended with (docs/fork/DECISIONS.md 98).
+        if let runId = message.runId, let index = messages.firstIndex(where: { $0.id == Self.agentId(runId) }),
+           messages[index].status == .complete || messages[index].status == .stopped,
+           Self.isWhole(message, of: messages[index].text) {
+            messages[index].text = message.text
+            return []
+        }
         let shown = sessionMessage(message, id: id)
         append(shown)
         return [shown]
@@ -251,6 +263,24 @@ public struct ChatTranscript: Sendable, Equatable {
             messages.removeFirst(messages.count - limit)
         }
         return shown
+    }
+
+    /// A held message of the run that starts with its reply's text and goes on is the whole reply,
+    /// whose stream stopped short: the longest takes the reply's place instead of showing twice.
+    private mutating func takeWhole(_ runId: String, at index: Int) {
+        guard var waiting = held[runId] else { return }
+        let reply = messages[index].text
+        let longest = waiting.indices
+            .filter { Self.isWhole(waiting[$0].message, of: reply) }
+            .max { waiting[$0].message.text.count < waiting[$1].message.text.count }
+        guard let longest else { return }
+        messages[index].text = waiting.remove(at: longest).message.text
+        held[runId] = waiting
+    }
+
+    /// True when `message` is a longer, whole copy of `reply`.
+    private static func isWhole(_ message: ChatSessionMessage, of reply: String) -> Bool {
+        !message.isIncomplete && message.text.count > reply.count && message.text.continues(reply)
     }
 
     private mutating func unanswered(_ runId: String) {

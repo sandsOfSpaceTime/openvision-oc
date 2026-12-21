@@ -119,13 +119,17 @@ enum Frames {
         state: String,
         deltaText: String? = nil,
         snapshot: String? = nil,
+        display: [String]? = nil,
         replace: Bool = false,
         session: String = GatewayClient.defaultSessionKey
     ) -> String {
         var payload: [String: Any] = ["runId": runId, "sessionKey": session, "state": state]
         payload["deltaText"] = deltaText
         if let snapshot {
-            payload["message"] = ["role": "assistant", "content": [["type": "text", "text": snapshot]]]
+            var message: [String: Any] = ["role": "assistant", "content": [["type": "text", "text": snapshot]]]
+            // The live bubble's tail, as server-chat.ts sends it: explicitly empty once published.
+            message["openclawDisplayContent"] = display.map { $0.map { ["type": "text", "text": $0] } }
+            payload["message"] = message
         }
         if replace {
             payload["replace"] = true

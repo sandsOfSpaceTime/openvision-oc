@@ -773,16 +773,21 @@ extension GatewayClient {
     }
 
     private func apply(_ event: ChatEvent) {
+        let streamed = reducer.streamedText(of: event.runId) ?? ""
         guard let output = reducer.reduce(.event(event)) else { return }
         guard case let .ended(runId, outcome, text) = output else {
             handle(output)
             return
         }
         let message = event.kind.endMessage
-        let shape = ChatReplyShape(
-            source: .event(message?.shape),
-            keptStreamedText: (message?.text ?? "").isEmpty && !text.isEmpty
-        )
+        let fallback: ChatReplyShape.Fallback? = if !(message?.text ?? "").isEmpty || text.isEmpty {
+            nil
+        } else if text == streamed {
+            .streamedText
+        } else {
+            .content(streamedLength: streamed.count)
+        }
+        let shape = ChatReplyShape(source: .event(message?.shape), fallback: fallback)
         ended(runId, outcome: outcome, text: text, shape: shape)
     }
 

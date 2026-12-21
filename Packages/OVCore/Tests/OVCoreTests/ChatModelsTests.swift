@@ -193,14 +193,18 @@ struct ChatModelsTests {
         #expect(events[statuses + 1].kind == .delta(text: " is", replace: false, snapshot: nil))
         // The gateway retracts the live text before final. The final keeps the whole reply in
         // content, but its display tail, which OpenClaw's readers show first, is explicitly empty:
-        // read that way the final has no text, and the reducer keeps what streamed
-        // (docs/fork/DECISIONS.md 93).
+        // read that way the final has no text, and the reducer takes the content, which carries on
+        // from what streamed (docs/fork/DECISIONS.md 93 and 98).
         #expect(events[events.count - 2].kind == .delta(
             text: "",
             replace: true,
             snapshot: ChatMessage(role: "assistant", text: "")
         ))
-        #expect(events[events.count - 1].kind == .final(ChatMessage(role: "assistant", text: "")))
+        #expect(events[events.count - 1].kind == .final(ChatMessage(
+            role: "assistant",
+            text: "",
+            contentText: Fixtures.cannedAnswer
+        )))
         guard case let .final(final) = events[events.count - 1].kind else {
             Issue.record("the last event isn't a final")
             return

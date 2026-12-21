@@ -10,9 +10,9 @@ import OVCore
 import Testing
 
 struct ChatStreamReducerTests {
-    private static let session = "agent:main:glasses"
+    static let session = "agent:main:glasses"
 
-    private static func delta(
+    static func delta(
         _ runId: String,
         _ text: String,
         replace: Bool = false,
@@ -27,11 +27,11 @@ struct ChatStreamReducerTests {
         ))
     }
 
-    private static func event(_ runId: String, _ kind: ChatEvent.Kind) -> ChatStreamReducer.Input {
+    static func event(_ runId: String, _ kind: ChatEvent.Kind) -> ChatStreamReducer.Input {
         .event(ChatEvent(runId: runId, sessionKey: session, kind: kind))
     }
 
-    private static func run(_ inputs: [ChatStreamReducer.Input]) -> [ChatStreamReducer.Output?] {
+    static func run(_ inputs: [ChatStreamReducer.Input]) -> [ChatStreamReducer.Output?] {
         var reducer = ChatStreamReducer(sessionKey: session)
         return inputs.map { reducer.reduce($0) }
     }
@@ -248,7 +248,7 @@ struct ChatStreamReducerTests {
     // MARK: Finals with no text (docs/fork/DECISIONS.md 93)
 
     /// The chat events among recorded frames, decoded.
-    private static func chatEvents(_ name: String, key: String? = nil) throws -> [ChatEvent] {
+    static func chatEvents(_ name: String, key: String? = nil) throws -> [ChatEvent] {
         let file = try JSONSerialization.jsonObject(with: Fixtures.data("frames/\(name)"))
         let value = key.map { (file as? [String: Any])?[$0] as Any } ?? file
         let frames = (value as? [[String: Any]]) ?? [value as? [String: Any]].compactMap { $0 }
@@ -313,6 +313,61 @@ struct ChatStreamReducerTests {
             .text(runId: final.runId, fullText: "Count"),
             .ended(runId: final.runId, outcome: .final, text: text)
         ])
+    }
+}
+
+/// A stream that stopped short of its final (docs/fork/DECISIONS.md 98). Build 4.1's log showed
+/// finals whose display list was empty and whose content ran past the text that had streamed.
+struct ShortStreamTests {
+    private typealias Base = ChatStreamReducerTests
+
+    @Test("The recorded run, its last deltas lost: the final's content, which carries on from them, ends it")
+    func finalContentCompletesAShortStream() throws {
+        let events = try Base.chatEvents("chat-run.json")
+        guard case let .final(message) = events.last?.kind, let final = events.last else {
+            Issue.record("the recording should end with a final")
+            return
+        }
+        // The final's display list is empty and its content holds the whole answer.
+        #expect(message?.text == "")
+        #expect(message?.contentText == Fixtures.cannedAnswer)
+        // Leave out the last five words' deltas, as the gateway's throttle did on the phone.
+        let words = events.indices.filter { index in
+            guard case let .delta(text, replace, _) = events[index].kind else { return false }
+            return !replace && !text.isEmpty
+        }
+        let lost = Set(words.suffix(5))
+        let kept = events.indices.filter { !lost.contains($0) }.map { ChatStreamReducer.Input.event(events[$0]) }
+        let outputs = Base.run(kept).compactMap { $0 }
+        let streamed = outputs.compactMap { output -> String? in
+            if case let .text(_, text) = output, !text.isEmpty { text } else { nil }
+        }.last ?? ""
+        #expect(streamed.count < Fixtures.cannedAnswer.count)
+        #expect(Fixtures.cannedAnswer.hasPrefix(streamed))
+        #expect(outputs.last == .ended(runId: final.runId, outcome: .final, text: Fixtures.cannedAnswer))
+    }
+
+    @Test("A final's content that doesn't carry on from what streamed leaves what streamed")
+    func otherContentKeepsTheStream() {
+        let streamed = [Base.delta("run-1", "Half a", snapshot: "Half a"), Base.delta("run-1", "", replace: true)]
+        let elsewhere = ChatMessage(role: "assistant", text: "", contentText: "Something else.")
+        #expect(Base.run(streamed + [Base.event("run-1", .final(elsewhere))]).last == .some(.ended(
+            runId: "run-1",
+            outcome: .final,
+            text: "Half a"
+        )))
+        let longer = ChatMessage(role: "assistant", text: "", contentText: "  Half a sentence.\n")
+        #expect(Base.run(streamed + [Base.event("run-1", .aborted(longer))]).last == .some(.ended(
+            runId: "run-1",
+            outcome: .aborted,
+            text: "  Half a sentence.\n"
+        )))
+        // With nothing streamed, the content is the reply.
+        #expect(Base.run([Base.event("run-1", .final(longer))]) == [.ended(
+            runId: "run-1",
+            outcome: .final,
+            text: "  Half a sentence.\n"
+        )])
     }
 }
 
