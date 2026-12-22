@@ -54,11 +54,18 @@ public struct WakePhraseMatcher: Sendable {
     }
 
     /// Takes the utterance's whole transcript so far, at `time` on a monotonic clock.
-    public mutating func update(_ transcript: String, isFinal: Bool, at time: Duration) -> Update? {
+    ///
+    /// `ignoresWake`: the app itself is saying the phrase, so new occurrences are taken as heard, without
+    /// a wake, a hit or a cooldown.
+    public mutating func update(
+        _ transcript: String, isFinal: Bool, at time: Duration, ignoresWake: Bool = false
+    ) -> Update? {
         let words = Self.words(in: transcript)
         let occurrences = occurrences(in: words)
         var update: Update?
-        if occurrences.count > seenOccurrences {
+        if ignoresWake {
+            seenOccurrences = max(seenOccurrences, occurrences.count)
+        } else if occurrences.count > seenOccurrences {
             for index in seenOccurrences..<occurrences.count {
                 if let lastWake, time - lastWake < Self.cooldown {
                     continue
@@ -95,6 +102,18 @@ public struct WakePhraseMatcher: Sendable {
             lastRequest = nil
         }
         return update
+    }
+
+    /// Whether the phrase is in `text`.
+    public func isIn(_ text: String) -> Bool {
+        !occurrences(in: Self.words(in: text)).isEmpty
+    }
+
+    /// `text` without the phrase, when it starts with it.
+    public func withoutLeadingPhrase(_ text: String) -> String {
+        let words = Self.words(in: text)
+        guard let first = occurrences(in: words).first, first.lowerBound == 0 else { return text }
+        return Self.request(in: text, words: words, after: first.upperBound)
     }
 
     // MARK: Words
