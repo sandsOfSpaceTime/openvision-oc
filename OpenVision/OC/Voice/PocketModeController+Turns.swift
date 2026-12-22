@@ -49,7 +49,7 @@ extension PocketModeController {
         replyText = ""
         environment.history.addQuestion(request)
         Task {
-            do {
+            do throws(GatewayClientError) {
                 switch try await gateway.send(turn, from: .voice) {
                 case .accepted(let ack):
                     accepted(id, runId: ack.runId)
