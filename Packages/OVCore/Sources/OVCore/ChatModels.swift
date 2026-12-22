@@ -268,7 +268,8 @@ public struct ChatInFlightRun: Codable, Sendable, Equatable {
     }
 }
 
-/// A message's role and its text: text parts joined with a newline, other parts left out.
+/// A message's role and its text: text parts joined with a newline, other parts left out. Your own
+/// messages leave out the tag of a spoken request (docs/fork/DECISIONS.md 105).
 ///
 /// Messages from `chat.history`, `chat.message.get` and `session.message` also carry the
 /// gateway's `__openclaw` metadata, which finds a run's reply after a drop and tells which
@@ -320,8 +321,9 @@ public struct ChatMessage: Sendable, Equatable {
         shape: ChatMessageShape? = nil
     ) {
         self.role = role
-        self.text = text
-        self.contentText = contentText ?? text
+        let isYours = role == "user"
+        self.text = isYours ? SpokenRequest.untagged(text) : text
+        self.contentText = isYours ? SpokenRequest.untagged(contentText ?? text) : contentText ?? text
         self.runId = runId
         self.messageId = messageId
         self.isTruncated = isTruncated

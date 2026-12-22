@@ -48,7 +48,7 @@ final class PocketModeControllerTests: XCTestCase {
         await rig.say("Hey Jarvis, what time is it?")
         let request = try await socket.nextRequest()
         XCTAssertEqual(request.method, "chat.send")
-        XCTAssertEqual(request.params["message"]?.string, "what time is it?")
+        XCTAssertEqual(request.params["message"]?.string, "[voice] what time is it?")
         XCTAssertNil(request.params["queueMode"])
         rig.gateway.accept(request, on: socket)
         let run = try XCTUnwrap(request.params["idempotencyKey"]?.string)
@@ -62,13 +62,14 @@ final class PocketModeControllerTests: XCTestCase {
         rig.speaker.finishAll()
         XCTAssertEqual(pocketMode.state, .followUp)
         XCTAssertEqual(rig.questions, ["what time is it?"])
+        XCTAssertEqual(pocketMode.heardText, "what time is it?", "the tag never shows")
         XCTAssertEqual(rig.answers, ["It's **nine**. Your day is clear."])
         XCTAssertEqual(rig.audio.played, [.armed, .capturing, .sent])
 
         // D11: no wake phrase needed now.
         await rig.say("And tomorrow?")
         let next = try await socket.nextRequest()
-        XCTAssertEqual(next.params["message"]?.string, "And tomorrow?")
+        XCTAssertEqual(next.params["message"]?.string, "[voice] And tomorrow?")
 
         let turn = try XCTUnwrap(pocketMode.timings.turns.first)
         XCTAssertEqual(turn.recognizer, "SpeechTranscriber en-IN")
@@ -120,7 +121,7 @@ final class PocketModeControllerTests: XCTestCase {
         XCTAssertEqual(pocketMode.state, .capturing)
         await rig.pass(.milliseconds(1_200))
         let request = try await socket.nextRequest()
-        XCTAssertEqual(request.params["message"]?.string, "what time is it")
+        XCTAssertEqual(request.params["message"]?.string, "[voice] what time is it")
     }
 
     func testAMessageToolReplyIsSpoken() async throws {

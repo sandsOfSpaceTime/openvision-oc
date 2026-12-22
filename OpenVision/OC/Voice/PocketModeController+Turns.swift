@@ -35,8 +35,11 @@ extension PocketModeController {
 
     func send(_ request: String, interrupt: Bool) {
         let gateway = environment.gateway
+        // The tag tells the agent to answer for the ear. Everything the app shows or keeps is `request`.
         let turn = ChatTurn(
-            sessionKey: gateway.sessionKey, message: request, queueMode: interrupt ? .interrupt : nil
+            sessionKey: gateway.sessionKey,
+            message: SpokenRequest.tagged(request),
+            queueMode: interrupt ? .interrupt : nil
         )
         let id = turn.params.idempotencyKey
         var timings = TurnTimings(recognizer: recognizerName ?? "unknown", endOfSpeech: endOfSpeech)
