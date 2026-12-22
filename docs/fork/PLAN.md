@@ -1,6 +1,6 @@
 # OpenVision for OpenClaw — Architecture & Build Plan
 
-As of 2 December 2026. This file is the Markdown copy of the plan doc, for Claude Code. The two diagrams are given below as Mermaid and as a table.
+As of 22 December 2026. This file is the Markdown copy of the plan doc, for Claude Code. The two diagrams are given below as Mermaid and as a table.
 
 ## 1. Purpose, scope and goals
 
@@ -654,7 +654,7 @@ Signing secrets live in a GitHub environment named `testflight` that only `main`
 
 **Layer 5: the device checklist**
 
-Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date and result for each run; every failure becomes the first task of the next session, together with the exported diagnostics log. Sessions add tests there as they go (D21 onwards), so `DEVICE-TESTS.md` holds the full list. A session writes tests only for what its own build can do.
+Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date and result for each run; every failure becomes the first task of the next session, together with the exported diagnostics log, unless you choose to carry it over (section 13). Sessions add tests there as they go (D21 onwards), so `DEVICE-TESTS.md` holds the full list. A session writes tests only for what its own build can do.
 
 | # | Test | How | Pass when |
 | --- | --- | --- | --- |
@@ -681,7 +681,7 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Thirteen Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phase 1 is done. Session 2.3's build failed D13 and D27, so session 2.4 fixes them and the other chat problems found on the phone before gate 2 is retested; 3.2 follows.
+Thirteen Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phases 1 and 2 are done, and session 3.2 is next.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
@@ -693,6 +693,12 @@ Thirteen Claude Code sessions in five phases, plus one optional session, after a
 | 5 · Hardening | 5.1 hardening · 5.2 experiments, only if the data asks | v1 done: every device test in `DEVICE-TESTS.md` passes on the same build |
 
 Read it top to bottom: a phase's sessions run in order, and its gate must pass before the next phase starts.
+
+**Carried over.** Problems that block no gate and that you chose to leave for later. Fix any of them between sessions with the fix-up prompt below; session 5.1 fixes what's left, since v1 needs every device test to pass on one build.
+
+- D31 failed on build 2.14.0 (5.3): in a long chat, opening the keyboard can leave Chat blank until you scroll up. Diagnostics records nothing about the list yet, so start by logging its scroll geometry as numbers only, when the keyboard opens or closes and when a scroll settles, and which rows are drawn. That tells two causes apart. Either the list rests past its end, which decision 99 corrects only on a geometry change while the scroll is idle, never when a scroll settles. Or LazyVStack failed to draw rows, since a long reply is one row many screens tall.
+- Chat shows session messages in the order they arrive, so one that had to be fetched whole can land after a later, shorter one. Order them by their sequence number (noted in PR #12).
+- When a reply's whole copy arrives after the reply has ended, Chat shows it whole but History keeps the cut text (decision 98).
 
 **Deadline, April 2027.** App Store Connect will then refuse uploads built with the iOS 26 SDK; build 1.10's upload already warned about it (ITMS-90725). By March 2027, whichever session is current also moves `ci.yml` and `testflight.yml` to Xcode 27, and the Linux tests' Swift image with them (decision 13).
 
@@ -1037,6 +1043,7 @@ I need, and list only the device tests this build can pass.
 
 - Goal: every reply reaches the Chat tab, including one that finishes while the app is disconnected and one the agent sends with the message tool, and replies show formatted.
 - Done when (gate 2): D13 and D27 pass with a reply over 8,000 characters that finishes while the app is away, the new device tests for message-tool replies and Markdown pass, D3 passes for the update, D2 and D4 still pass, and the contract test is green.
+- Status: done in PR #12, merged on 21 December 2026, and PR #13 (fix-chat-replies), merged on 22 December. Build 2.14.0 (4.1) passed D3 (update) and D29 but still failed D13, D27 and D30. Recovery gave up after 10 pages of a long session's history, and the Markdown reply showed twice. PR #13 fixed both (decisions 97 to 100). Its build 2.14.0 (5.3), from commit `2be6895`, passed D1, D2, D3 (update), D4, D13, D20 and D26 to D30 on 22 December, so gate 2 passed. D31 failed at one step: Chat goes blank when the keyboard opens in a long chat. It's carried over (see the start of this section).
 
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 7 and 12, decisions 84 to
@@ -1137,24 +1144,30 @@ and the contract job until green, and open a PR.
 ```
 Read CLAUDE.md, docs/fork/PLAN.md sections 7, 9 and 12, and decisions 75
 and 76 (logging), 84 (the connection in the background), 85 (where
-replies show) and those from session 2.4. On a branch named s3.2-voice-app:
+replies show) and 91 to 100 (chat replies, from session 2.4). I've
+replaced docs/fork/PLAN.md with the updated plan; include it in this
+branch's first commit. On a branch named s3.2-voice-app:
 
-1. OnDeviceRecognizer: SpeechAnalyzer with SpeechTranscriber in en-IN when
+1. Record build 5.3's results in DEVICE-TESTS.md: D1, D2, D3 (update),
+   D4, D13, D20 and D26 to D30 passed. D31 failed at one step: in a long
+   chat, opening the keyboard left Chat blank until I scrolled up. It's
+   carried over (PLAN.md section 13), so don't fix it on this branch.
+2. OnDeviceRecognizer: SpeechAnalyzer with SpeechTranscriber in en-IN when
    supported, else en-US, reusing upstream's meeting-notes engine and its
    model download. If SpeechTranscriber isn't available (isAvailable,
    supportedLocales), use DictationTranscriber; then fall back to the older
    recognizer with requiresOnDeviceRecognition. If none runs on the
    device, say so and don't listen. Prime it with section 7's vocabulary
    list, editable in settings.
-2. PocketModeController driving the OVCore state machine, with section 7's
+3. PocketModeController driving the OVCore state machine, with section 7's
    wake phrase (default "Hey Jarvis", editable in settings, in place of
    upstream's "Ok Vision"); Silero end of turn with a grace-period setting
    (default 0.7 s); a follow-up window of about 6 s. Set GatewayService's
    isVoiceSessionActive while it runs (decision 84).
-3. Audio: keep upstream's playAndRecord and voiceChat session; prefer the
+4. Audio: keep upstream's playAndRecord and voiceChat session; prefer the
    glasses as input whenever connected; show the active input; earcons for
    armed, captured, sent, error and pairing needed.
-4. SentenceSpeaker: Apple's speech synthesis with the best installed en-IN
+5. SentenceSpeaker: Apple's speech synthesis with the best installed en-IN
    voice, chosen from speechVoices() by quality (on iOS 26,
    AVSpeechSynthesisVoice(language:) can ignore the voice chosen in
    Settings), speaking each sentence as GatewayService streams it in (the
@@ -1162,9 +1175,9 @@ replies show) and those from session 2.4. On a branch named s3.2-voice-app:
    phrase, or speech longer than about 600 ms) stops playback and aborts
    the run through GatewayService. If the agent answers with the message
    tool, speak that message. Strip Markdown before speaking.
-5. Per-stage timings in Diagnostics: end of speech, sent, first delta, first
+6. Per-stage timings in Diagnostics: end of speech, sent, first delta, first
    audio. Transcripts reach OCLog only as .private.
-6. Draft docs/fork/openclaw/glasses-voice/SKILL.md from section 9 (it tells
+7. Draft docs/fork/openclaw/glasses-voice/SKILL.md from section 9 (it tells
    the agent to answer in its reply, in plain spoken sentences without
    Markdown, not with the message tool), and tell me how to install it on
    the VPS and give the glasses session a fast model. Check OpenClaw's
@@ -1305,6 +1318,8 @@ find:
 7. Prepare, but don't open, an upstream pull request with only
    device-identity pairing and protocol v4, on its own branch from
    upstream's main.
+8. Fix what's left in section 13's carried-over list, each with a test
+   where one is possible.
 
 Push, watch CI until green, and open a PR with a list of findings.
 ```
