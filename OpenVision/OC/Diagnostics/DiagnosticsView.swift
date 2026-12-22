@@ -12,6 +12,7 @@ struct DiagnosticsView: View {
     @ObservedObject private var glasses = GlassesManager.shared
     @ObservedObject private var monitor = GlassesManager.shared.stateMonitor
     @ObservedObject private var openClaw = OpenClawService.shared
+    @ObservedObject private var pocketMode = PocketModeController.shared
 
     @State private var events: [DiagnosticsLog.Event] = []
     @State private var counters: [DiagnosticsSnapshot.Counter] = []
@@ -38,6 +39,16 @@ struct DiagnosticsView: View {
             Section("OpenClaw") {
                 row("Connection", DiagnosticsSnapshot.connectionKind(openClaw.connectionState))
                 row("Paired", GatewayService.shared.isPaired ? "yes" : "no")
+            }
+
+            Section {
+                ForEach(Array(pocketMode.diagnosticLines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.footnote)
+                }
+            } header: {
+                Text("Voice")
+            } footer: {
+                Text("Times count from the end of your speech.")
             }
 
             Section("Audio route") {
@@ -105,7 +116,8 @@ struct DiagnosticsView: View {
             connection: DiagnosticsSnapshot.connectionKind(openClaw.connectionState),
             paired: GatewayService.shared.isPaired,
             audioRoute: route,
-            counters: counters
+            counters: counters,
+            voice: pocketMode.diagnosticLines
         )
     }
 
@@ -147,6 +159,8 @@ struct DiagnosticsSnapshot {
     var paired: Bool
     var audioRoute: String
     var counters: [Counter]
+    /// Pocket mode's recognizer, counts and timings.
+    var voice: [String] = []
 
     var text: String {
         var lines = [
@@ -168,6 +182,9 @@ struct DiagnosticsSnapshot {
             "Counters since launch:"
         ]
         lines += counters.isEmpty ? ["  none"] : counters.map { "  \($0.name): \($0.value)" }
+        if !voice.isEmpty {
+            lines += ["", "Voice:"] + voice.map { "  \($0)" }
+        }
         return lines.joined(separator: "\n") + "\n"
     }
 

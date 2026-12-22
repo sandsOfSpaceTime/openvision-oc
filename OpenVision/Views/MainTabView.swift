@@ -49,7 +49,7 @@ struct MainTabView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             // Voice Agent Tab
-            VoiceAgentView()
+            PocketVoiceTab() // OpenVision OC: Pocket mode (OpenVision/OC/Voice/PocketVoiceView.swift)
                 .tabItem {
                     Label(Tab.voice.rawValue, systemImage: Tab.voice.icon)
                 }

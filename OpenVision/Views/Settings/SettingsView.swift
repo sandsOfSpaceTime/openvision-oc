@@ -100,18 +100,13 @@ struct SettingsView: View {
                 // Voice Section
                 Section {
                     NavigationLink {
-                        VoiceSettingsView()
+                        PocketVoiceSettingsView() // OpenVision OC: Pocket mode's settings
                     } label: {
                         HStack {
                             Label("Voice Control", systemImage: "mic.fill")
                             Spacer()
-                            if settingsManager.settings.wakeWordEnabled {
-                                Text(settingsManager.settings.wakeWord)
-                                    .foregroundColor(.secondary)
-                            } else {
-                                Text("Off")
-                                    .foregroundColor(.secondary)
-                            }
+                            Text(settingsManager.settings.pocketVoice.activeWakePhrase)
+                                .foregroundColor(.secondary)
                         }
                     }
                 } header: {

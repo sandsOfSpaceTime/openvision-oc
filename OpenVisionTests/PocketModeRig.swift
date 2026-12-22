@@ -1,0 +1,187 @@
+// OpenVision OC - PocketModeRig.swift
+// A PocketModeController with a scripted gateway and a microphone, recognizer and voice the tests
+// control (docs/fork/PLAN.md section 12, layer 2). Time is GatewayRig's clock, so nothing sleeps.
+
+import AVFoundation
+import OVCore
+import XCTest
+@testable import OpenVision
+
+@MainActor
+final class FakeRecognizer: PocketRecognizer {
+    var onPiece: (@MainActor (UtteranceTranscript.Piece) -> Void)?
+    var onFailure: (@MainActor () -> Void)?
+    var feed: @Sendable (AVAudioPCMBuffer) -> Void { { _ in } }
+    var position: Duration { now() }
+
+    var now: @MainActor () -> Duration = { .zero }
+    var error: (any Error)?
+    private(set) var phrases: [String] = []
+    private(set) var isRunning = false
+    private(set) var finalizations = 0
+
+    func start(
+        _ preference: RecognizerPlan.Preference, phrases: [String], onStatus: @escaping @MainActor (String?) -> Void
+    ) async throws -> RecognizerPlan.Candidate {
+        if let error { throw error }
+        self.phrases = phrases
+        isRunning = true
+        return .init(engine: preference == .dictation ? .dictationTranscriber : .speechTranscriber, locale: "en_IN")
+    }
+
+    func finalize() { finalizations += 1 }
+    func stop() { isRunning = false }
+}
+
+@MainActor
+final class FakeAudio: PocketAudio {
+    var isVoiceProcessingOn = true
+    var inputName = "Test glasses"
+    var detectsSpeech = true
+    var events = PocketAudioEvents()
+    var error: (any Error)?
+    private(set) var isRunning = false
+    private(set) var played: [Earcon] = []
+
+    func start(feed: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws { try resume() }
+    func pause() { isRunning = false }
+    func resume() throws {
+        if let error { throw error }
+        isRunning = true
+    }
+    func stop() { isRunning = false }
+    func play(_ earcon: Earcon) { played.append(earcon) }
+}
+
+@MainActor
+final class FakeSpeaker: PocketSpeaker {
+    var onStart: (@MainActor (String) -> Void)?
+    var onIdle: (@MainActor () -> Void)?
+    var isIdle: Bool { queue.isEmpty }
+    private(set) var queue: [String] = []
+    private(set) var spoken: [String] = []
+    private(set) var stops = 0
+
+    func prepare() {}
+    func speak(_ sentence: String) {
+        spoken.append(sentence)
+        queue.append(sentence)
+        if queue.count == 1 { onStart?(sentence) }
+    }
+    func stop() {
+        stops += 1
+        guard !queue.isEmpty else { return }
+        queue = []
+        onIdle?()
+    }
+    func restart() {}
+
+    /// The sentence being spoken was heard to its end.
+    func finishSentence() {
+        queue.removeFirst()
+        if let next = queue.first { onStart?(next) } else { onIdle?() }
+    }
+
+    func finishAll() {
+        while !queue.isEmpty { finishSentence() }
+    }
+}
+
+@MainActor
+final class PocketRig {
+    let gateway = GatewayRig()
+    let recognizer = FakeRecognizer()
+    let audio = FakeAudio()
+    let speaker = FakeSpeaker()
+    var settings = PocketVoiceSettings()
+    var permissionProblem: String?
+    private(set) var questions: [String] = []
+    private(set) var answers: [String] = []
+    private(set) var pocketMode: PocketModeController!
+    private var phraseStart = Duration.zero
+
+    var now: Duration { gateway.clock.now.offset }
+
+    init() {
+        let clock = gateway.clock
+        recognizer.now = { clock.now.offset }
+        pocketMode = PocketModeController(PocketEnvironment(
+            gateway: gateway.service,
+            recognizer: recognizer,
+            audio: audio,
+            speaker: speaker,
+            clock: clock,
+            now: { clock.now.offset },
+            settings: { [unowned self] in self.settings },
+            permissionProblem: { [unowned self] in self.permissionProblem },
+            history: GatewayChat.History(
+                addQuestion: { [unowned self] in self.questions.append($0) },
+                addReply: { [unowned self] in self.answers.append($0) }
+            )
+        ))
+    }
+
+    func tearDown() {
+        pocketMode.stop()
+        gateway.tearDown()
+    }
+
+    /// Paired, connected and armed.
+    func armed() async throws -> ScriptedSocket {
+        let socket = try await gateway.connected()
+        pocketMode.start()
+        await gateway.eventually("armed") { pocketMode.state == .armed }
+        return socket
+    }
+
+    /// Moves the clock in small steps, so that each timer runs in its turn.
+    func pass(_ duration: Duration) async {
+        var left = duration
+        while left > .zero {
+            let step = min(left, .milliseconds(50))
+            await settle()
+            gateway.clock.advance(by: step)
+            await settle()
+            left -= step
+        }
+    }
+
+    /// Lets the main actor's waiting tasks run.
+    func settle() async {
+        for _ in 0..<12 {
+            await Task.yield()
+        }
+        try? await Task.sleep(for: .milliseconds(1))
+    }
+
+    /// The recognizer's text for the phrase being said, revised as it grows.
+    func hear(_ text: String, final: Bool = false) {
+        recognizer.onPiece?(.init(text: text, start: phraseStart, end: now, isFinal: final))
+        if final { phraseStart = now }
+    }
+
+    /// Says `text` in one breath and waits until the app takes it as finished.
+    func say(_ text: String) async {
+        phraseStart = now
+        audio.events.speechStarted()
+        await pass(.milliseconds(500))
+        hear(text)
+        await pass(.milliseconds(300))
+        audio.events.speechEnded()
+        hear(text, final: true)
+        await pass(.milliseconds(500))
+    }
+
+    /// Asks, and answers its chat.send. Returns the run's id.
+    func ask(_ text: String, on socket: ScriptedSocket) async throws -> String {
+        await say(text)
+        let request = try await socket.nextRequest()
+        gateway.accept(request, on: socket)
+        await settle()
+        return request.params["idempotencyKey"]?.string ?? ""
+    }
+
+    func eventually(_ what: String, _ isTrue: () -> Bool) async {
+        await gateway.eventually(what, isTrue)
+    }
+}

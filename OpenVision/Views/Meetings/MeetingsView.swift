@@ -108,7 +108,7 @@ struct MeetingsView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                Text("Language: \(MeetingLanguage.name(for: settingsManager.settings.meetingLanguage)). Or say “Ok Vision, start taking notes”. Transcription runs on your phone; when you stop, the transcript goes to \(summaryWriter) to write the summary.")
+                Text("Language: \(MeetingLanguage.name(for: settingsManager.settings.meetingLanguage)). Transcription runs on your phone; when you stop, the transcript goes to \(summaryWriter) to write the summary.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

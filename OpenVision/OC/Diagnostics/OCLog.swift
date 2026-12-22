@@ -102,4 +102,7 @@ enum DiagnosticsCounter: String {
     case pairingReplaced = "Pairing: request replaced"
     case pairingDone = "Pairing: paired"
     case pairingFailed = "Pairing: refused"
+    case pocketModeStarts = "Pocket mode: started"
+    case wakes = "Pocket mode: wake phrase heard"
+    case bargeIns = "Pocket mode: replies interrupted"
 }

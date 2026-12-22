@@ -74,6 +74,14 @@ final class SpeechActivityDetector: @unchecked Sendable {
         interleaved: false
     )
 
+    /// OpenVision OC: how long silence lasts before `onSpeechEnd`. The default is FluidAudio's own;
+    /// Pocket mode uses less and waits out the rest itself (decision 103).
+    private let segmentation: VadSegmentationConfig
+
+    init(minSilence: TimeInterval = VadSegmentationConfig.default.minSilenceDuration) {
+        segmentation = VadSegmentationConfig(minSilenceDuration: minSilence)
+    }
+
     // MARK: - Lifecycle
 
     /// Load the model and start consuming chunks. Safe to call repeatedly; a second call while
@@ -105,12 +113,12 @@ final class SpeechActivityDetector: @unchecked Sendable {
         )
         chunks = continuation
 
-        consumerTask = Task { [weak self] in
+        consumerTask = Task { [weak self, segmentation] in
             var state = await manager.makeStreamState()
             for await chunk in stream {
                 guard !Task.isCancelled else { break }
                 do {
-                    let result = try await manager.processStreamingChunk(chunk, state: state)
+                    let result = try await manager.processStreamingChunk(chunk, state: state, config: segmentation)
                     state = result.state
                     if let event = result.event {
                         await self?.deliver(event)
