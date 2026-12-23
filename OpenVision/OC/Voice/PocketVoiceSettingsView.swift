@@ -1,0 +1,97 @@
+// OpenVision OC - PocketVoiceSettingsView.swift
+// Settings > Voice Control: Pocket mode's wake phrase, recognizer, vocabulary, timing and voice, and
+// upstream's meeting notes choices (docs/fork/PLAN.md section 7).
+
+import AVFoundation
+import OVCore
+import SwiftUI
+
+struct PocketVoiceSettingsView: View {
+    @EnvironmentObject private var settingsManager: SettingsManager
+    @State private var voiceName = ""
+
+    private var voice: Binding<PocketVoiceSettings> { $settingsManager.settings.pocketVoice }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField(PocketVoiceSettings.defaultWakePhrase, text: voice.wakePhrase)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("voice.wakePhrase")
+            } header: {
+                Text("Wake phrase")
+            } footer: {
+                Text("Two words with clear consonants work best. Changes on this screen apply the next time you "
+                     + "start Pocket mode.")
+            }
+
+            Section {
+                Picker("Recognizer", selection: voice.recognizer) {
+                    Text("Automatic").tag(RecognizerPlan.Preference.automatic)
+                    Text("Dictation").tag(RecognizerPlan.Preference.dictation)
+                }
+                .accessibilityIdentifier("voice.recognizer")
+                TextField("Words to listen for", text: voice.vocabulary, axis: .vertical)
+                    .autocorrectionDisabled()
+            } header: {
+                Text("Speech recognition")
+            } footer: {
+                Text("Always on this phone. Automatic uses Apple's newest recognizer, which ignores the list of words. "
+                     + "Dictation listens for them and for the wake phrase. Separate the words with commas. "
+                     + "Diagnostics shows which one ran and how fast it was.")
+            }
+
+            Section {
+                slider("Silence before sending", voice.gracePeriod, 0.4...2, step: 0.1)
+                slider("Follow-up window", voice.followUpWindow, 3...15, step: 1)
+                slider("\"Still working\" after", voice.stillWorkingAfter, 10...60, step: 5)
+                slider("Stop waiting after", voice.giveUpAfter, 60...300, step: 30)
+            } header: {
+                Text("Timing")
+            } footer: {
+                Text("If requests are cut off while you think, wait longer before sending. When the app stops waiting, "
+                     + "the reply still goes to History.")
+            }
+
+            Section {
+                NavigationLink {
+                    VoiceSelectionView()
+                } label: {
+                    LabeledContent("Voice", value: voiceName)
+                }
+            } header: {
+                Text("Speaking")
+            } footer: {
+                Text("System Default picks the best Indian English voice on this phone. For a better one, download an "
+                     + "Enhanced or Premium voice in iOS Settings, Accessibility, Read & Speak. "
+                     + "Replies don't use Kokoro yet.")
+            }
+
+            Section("Meeting notes") {
+                Picker("Language", selection: $settingsManager.settings.meetingLanguage) {
+                    ForEach(MeetingLanguage.options) { Text($0.name).tag($0.id) }
+                }
+                Picker("Microphone", selection: $settingsManager.settings.meetingMicSource) {
+                    ForEach(MeetingMicSource.allCases) { Text($0.displayName).tag($0) }
+                }
+            }
+        }
+        .navigationTitle("Voice Control")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            let picked = settingsManager.settings.selectedVoiceIdentifier
+            voiceName = AppleSpeechRenderer.bestVoice(picked: picked)?.name ?? "None"
+        }
+    }
+
+    private func slider(
+        _ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, step: Double
+    ) -> some View {
+        VStack(alignment: .leading) {
+            LabeledContent(title, value: step < 1 ? String(format: "%.1f s", value.wrappedValue)
+                : "\(Int(value.wrappedValue)) s")
+            Slider(value: value, in: range, step: step)
+                .accessibilityLabel(title)
+        }
+    }
+}

@@ -95,7 +95,7 @@ public struct ChatTranscript: Sendable, Equatable {
             messages[index].status = .sending
             return
         }
-        append(Message(id: id, role: .user, text: turn.params.message, status: .sending))
+        append(Message(id: id, role: .user, text: SpokenRequest.untagged(turn.params.message), status: .sending))
     }
 
     /// The id of the turn's message.

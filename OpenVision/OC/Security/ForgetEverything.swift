@@ -34,6 +34,9 @@ enum ForgetEverything {
     static func run() async -> Bool {
         OCLog.info(.app, "Forgetting everything")
 
+        // Before the settings go, and so that nothing more is said or heard.
+        PocketModeController.shared.forget()
+
         // The connection first, so nothing new arrives or is saved meanwhile.
         await GatewayService.shared.forget()
         GatewayChat.shared.clear()

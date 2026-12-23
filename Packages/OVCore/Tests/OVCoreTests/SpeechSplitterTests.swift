@@ -36,6 +36,12 @@ struct SpeechSplitterTests {
     static let notice = "\u{2699}\u{FE0F} Agent was aborted."
 
     static let rows: [Row] = [
+        Row(name: "Tables, images, underscores and tags aren't read out", feeds: [
+            .final(
+                "| Task | Due |\n| --- | --- |\n| Review | Friday |\n![chart](https://example.com/a.png)\nThis is _very_ due_date_x<br>[Guide](https://example.com \"Title\") now.",
+                ["Task, Due", "Review, Friday", "This is very due_date_x Guide now."]
+            )
+        ]),
         Row(name: "Sentences stream as they finish; a full stop at the end of the text waits", feeds: [
             .delta("Sure"),
             .delta("Sure."),

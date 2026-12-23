@@ -250,15 +250,29 @@ public struct SpeechSplitter: Sendable {
     /// as their text, URLs removed, and list, heading, quote and emphasis marks dropped.
     static func speakable(_ raw: Substring) -> String? {
         var text = String(raw)
-        text = TextPattern.replacing(#"\[([^\]\n]*)\]\([^)\s]*\)"#, in: text, with: "$1")
+        text = TextPattern.replacing(#"!\[[^\]\n]*\]\([^)\n]*\)"#, in: text, with: "")
+        text = TextPattern.replacing(#"\[([^\]\n]*)\]\([^)\n]*\)"#, in: text, with: "$1")
         text = TextPattern.replacing(#"<?(?:https?://|www\.)[^\s<>]*[^\s<>.,;:!?'")\]]>?"#, in: text, with: "")
         let lineMarks = #"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+\x{2022}][ \t]+)"#
         text = TextPattern.replacing(lineMarks, in: text, with: "", multiline: true)
+        text = tableRow(text) ?? text
+        text = TextPattern.replacing(#"</?[A-Za-z][^<>\n]*>"#, in: text, with: " ")
+        // Emphasis with underscores, but not the ones inside a name such as due_date.
+        text = TextPattern.replacing(#"(?<![\p{L}\p{N}_])_([^_\n]+)_(?![\p{L}\p{N}_])"#, in: text, with: "$1")
         text = TextPattern.replacing(#"\*\*|__|~~|[*`]"#, in: text, with: "")
         text = TextPattern.replacing(#"\s+"#, in: text, with: " ")
         text = TextPattern.replacing(#" +([.,;:!?\x{2026}])"#, in: text, with: "$1")
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
         return text
+    }
+
+    /// A table row, "| Task | Due |", as "Task, Due"; the line under its heading as nothing. Nil when
+    /// `line` isn't a row.
+    private static func tableRow(_ line: String) -> String? {
+        let row = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard row.count > 1, row.hasPrefix("|"), row.hasSuffix("|") else { return nil }
+        let cells = row.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        return cells.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

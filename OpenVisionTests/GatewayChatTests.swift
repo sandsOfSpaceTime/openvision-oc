@@ -39,7 +39,12 @@ final class GatewayChatTests: XCTestCase {
 
     func testAReplyStreamsIntoOneMessage() async throws {
         let socket = try await rig.connected()
-        let runId = try await ask("  What's on today? ", on: socket)
+        let sending = chat.send("  What's on today? ")
+        let request = try await socket.nextRequest()
+        XCTAssertEqual(request.params["message"]?.string, "What's on today?", "typed, so without the voice tag")
+        rig.accept(request, on: socket)
+        await sending?.value
+        let runId = try XCTUnwrap(request.params["idempotencyKey"]?.string)
         XCTAssertTrue(chat.transcript.isWaitingForReply)
 
         socket.deliver(Frames.chat(seq: 1, runId: runId, state: "delta", deltaText: "You", snapshot: "You"))

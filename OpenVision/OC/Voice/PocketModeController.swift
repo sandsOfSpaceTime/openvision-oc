@@ -1,0 +1,658 @@
+// OpenVision OC - PocketModeController.swift
+// Pocket mode: the hands-free voice loop (docs/fork/PLAN.md section 7). OVCore's PocketMode decides;
+// this feeds it events from the recognizer, Silero, the player, the clock and the gateway, and
+// carries out its actions. Listening (the wake phrase, end of turn, barge-in) is here, and requests
+// and replies are in PocketModeController+Turns.swift. Transcripts reach the log only as private.
+
+import Combine
+import Foundation
+import OVCore
+
+/// Everything Pocket mode needs. The simulator tests replace each part.
+@MainActor
+struct PocketEnvironment {
+    var gateway: GatewayService
+    var recognizer: any PocketRecognizer
+    var audio: any PocketAudio
+    var speaker: any PocketSpeaker
+    var clock: any Clock<Duration>
+    /// Time on `clock`, from any fixed start.
+    var now: @MainActor () -> Duration
+    var settings: @MainActor () -> PocketVoiceSettings
+    /// Asks for the microphone and speech recognition. Returns what's missing, for the screen.
+    var permissionProblem: @MainActor () async -> String?
+    var history: GatewayChat.History
+}
+
+@MainActor
+final class PocketModeController: ObservableObject {
+    static let shared = PocketModeController(.live())
+
+    /// Fixed times. The adjustable ones are in PocketVoiceSettings.
+    enum Timing {
+        /// How long you must talk over a reply to interrupt it.
+        static let bargeIn = Duration.milliseconds(600)
+        /// Silero works in steps of 256 ms, so it says speech started, or ended, this much late.
+        static let speechStartLag = Duration.milliseconds(200)
+        static let speechEndLag = Duration.milliseconds(380)
+        /// Without Silero, this much time with no new words ends a request.
+        static let quietTranscript = Duration.milliseconds(1_600)
+        /// The most a word's text trails its sound.
+        static let wordLag = Duration.milliseconds(1_500)
+        /// Extra time for the final text of a request whose end was heard.
+        static let settle = Duration.milliseconds(400)
+        /// Words that come after the end of a request was heard get this long to go on.
+        static let lateWords = Duration.milliseconds(150)
+        /// The wake phrase and then nothing.
+        static let noSpeech = Duration.seconds(6)
+        /// Noise can keep Silero from hearing the end: with no new words this long, it's over.
+        static let stuck = Duration.seconds(4)
+        /// Silence that ends an utterance while waiting for the wake phrase.
+        static let utterance = Duration.seconds(2)
+    }
+
+    /// An utterance this long that hasn't woken anything ends at the next final phrase.
+    static let longUtterance = 60
+
+    enum TimerName: Hashable {
+        case machine(PocketMode.Timer)
+        case endOfTurn, settle, noSpeech, stuck, utterance, sustainedSpeech
+    }
+
+    // MARK: State for the screen
+
+    @Published private(set) var state = PocketMode.State.off
+    /// True from Start until it listens.
+    @Published private(set) var isStarting = false
+    @Published private(set) var problem: String?
+    /// What starting waits for, such as a download.
+    @Published private(set) var status: String?
+    @Published private(set) var inputName = ""
+    @Published private(set) var recognizerName: String?
+    /// The request as it is heard, and the reply.
+    @Published private(set) var heardText = ""
+    @Published var replyText = ""
+
+    // MARK: For Diagnostics
+
+    @Published var timings = TurnTimingLog()
+    @Published private(set) var wakes = 0
+    @Published private(set) var misses = 0
+    @Published private(set) var bargeIns = 0
+
+    let environment: PocketEnvironment
+    private(set) var machine = PocketMode(isConnected: false)
+    private var settings = PocketVoiceSettings()
+    private var matcher = WakePhraseMatcher()
+    var echoGuard = EchoGuard(phrase: PocketVoiceSettings.defaultWakePhrase)
+
+    // Listening.
+    private var transcript = UtteranceTranscript()
+    private var isSpeechOn = false
+    /// Speech over a reply, or in Follow-up, has gone on long enough to count.
+    private var isSpeechSustained = false
+    /// Words of the utterance that came before the speech being followed.
+    private var mark = 0
+    /// The request comes after the wake phrase, not after `mark`.
+    private var isAfterWake = false
+    private var request = ""
+    private var isSettling = false
+    private var lastSpeechEnd = Duration.zero
+    private var lastWords = Duration.zero
+
+    // Requests (PocketModeController+Turns.swift).
+    var turns: [VoiceTurn] = []
+    /// The newest request, until its reply was heard or it was stopped.
+    var currentTurn: String?
+    var stoppedTurns: Set<String> = []
+    /// When you stopped talking, for the request being sent.
+    var endOfSpeech = Duration.zero
+
+    private var timers: [TimerName: Task<Void, Never>] = [:]
+    private var startTask: Task<Void, Never>?
+    private var subscriptions: Set<AnyCancellable> = []
+
+    init(_ environment: PocketEnvironment) {
+        self.environment = environment
+        environment.recognizer.onPiece = { [weak self] in self?.heard($0) }
+        environment.recognizer.onFailure = { [weak self] in self?.listeningFailed(RecognizerError.notOnDevice) }
+        environment.speaker.onStart = { [weak self] in self?.sentenceStarted($0) }
+        environment.speaker.onIdle = { [weak self] in self?.speakerIsIdle() }
+        environment.audio.events = PocketAudioEvents(
+            speechStarted: { [weak self] in self?.speechStarted() },
+            speechEnded: { [weak self] in self?.speechEnded() },
+            inputChanged: { [weak self] in self?.inputChanged() },
+            playbackLost: { [weak self] in self?.environment.speaker.restart() },
+            interruptionBegan: { [weak self] in self?.handle(.interruptionBegan) },
+            interruptionEnded: { [weak self] in self?.handle(.interruptionEnded) },
+            failed: { [weak self] in self?.listeningFailed(VoiceAudioError.noMicrophone) }
+        )
+        environment.gateway.replies
+            .sink { [weak self] in self?.receive($0) }
+            .store(in: &subscriptions)
+        environment.gateway.$connectionState
+            .removeDuplicates()
+            .sink { [weak self] in self?.connectionChanged(to: $0) }
+            .store(in: &subscriptions)
+    }
+
+    var isRunning: Bool { isStarting || state != .off }
+
+    var now: Duration { environment.now() }
+
+    // MARK: - Start and stop
+
+    /// Starts listening, with the app on screen.
+    func start() {
+        guard !isRunning else { return }
+        problem = nil
+        heardText = ""
+        replyText = ""
+        guard environment.gateway.isPaired else {
+            needsPairing()
+            return
+        }
+        isStarting = true
+        startTask = Task { await self.begin() }
+    }
+
+    func stop() {
+        startTask?.cancel()
+        startTask = nil
+        if isStarting {
+            tearDown()
+        }
+        handle(.stop)
+    }
+
+    /// Before everything the app keeps is deleted.
+    func forget() {
+        stop()
+        turns = []
+        stoppedTurns = []
+        heardText = ""
+        replyText = ""
+        timings = TurnTimingLog()
+    }
+
+    private func begin() async {
+        settings = environment.settings()
+        let phrase = settings.activeWakePhrase
+        matcher = WakePhraseMatcher(phrase: phrase)
+        echoGuard = EchoGuard(phrase: phrase)
+        transcript = UtteranceTranscript()
+        clearUtterance()
+        isSpeechOn = false
+        wakes = 0
+        misses = 0
+        bargeIns = 0
+        do {
+            if let missing = await environment.permissionProblem() {
+                throw StartProblem(message: missing)
+            }
+            try Task.checkCancellation()
+            // From here the connection stays open with the screen locked (decision 84).
+            environment.gateway.isVoiceSessionActive = true
+            environment.gateway.start()
+            environment.speaker.prepare()
+            let recognizer = try await environment.recognizer.start(
+                settings.recognizer, phrases: settings.phrases, onStatus: { [weak self] in self?.status = $0 }
+            )
+            try Task.checkCancellation()
+            recognizerName = recognizer.name
+            try environment.audio.start(feed: environment.recognizer.feed)
+        } catch {
+            guard !Task.isCancelled else { return }
+            OCLog.error(.voice, "Pocket mode didn't start: \(error: error)")
+            tearDown()
+            problem = error.localizedDescription
+            environment.audio.play(.error)
+            return
+        }
+        isStarting = false
+        inputChanged()
+        machine = PocketMode(
+            settings: settings.timers, isConnected: environment.gateway.connectionState == .connected
+        )
+        OCLog.info(.voice, "Pocket mode started")
+        OCLog.count(.pocketModeStarts)
+        handle(.start)
+    }
+
+    private struct StartProblem: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private func tearDown() {
+        isStarting = false
+        status = nil
+        cancelAllTimers()
+        environment.audio.stop()
+        environment.recognizer.stop()
+        environment.gateway.isVoiceSessionActive = false
+        recognizerName = nil
+        inputName = ""
+    }
+
+    private func needsPairing() {
+        problem = "Not paired. Pair this phone in Settings, AI Backend, OpenClaw Settings."
+        environment.audio.play(.pairingNeeded)
+        OCLog.info(.voice, "Pocket mode needs pairing")
+    }
+
+    /// The recognizer or the microphone stopped and won't come back: never stay silently deaf.
+    private func listeningFailed(_ error: any LocalizedError) {
+        guard state != .off else { return }
+        stop()
+        problem = error.localizedDescription
+        environment.audio.play(.stopped)
+    }
+
+    private func connectionChanged(to connection: AIConnectionState) {
+        guard state != .off else { return }
+        switch connection {
+        case .connected:
+            if !machine.isConnected { handle(.connectionRestored) }
+        case .failed, .disconnected:
+            if machine.isConnected { handle(.connectionLost) }
+            if !environment.gateway.isPaired {
+                stop()
+                needsPairing()
+            }
+        case .connecting, .reconnecting, .suspended:
+            if machine.isConnected { handle(.connectionLost) }
+        }
+    }
+
+    private func inputChanged() {
+        inputName = environment.audio.inputName
+    }
+
+    // MARK: - The state machine
+
+    func handle(_ event: PocketMode.Event) {
+        let old = machine.state
+        let actions = machine.handle(event)
+        let new = machine.state
+        if new != old {
+            state = new
+            OCLog.info(.voice, "Pocket mode: \(new.logName, privacy: .public)")
+            entered(new)
+        }
+        for action in actions {
+            perform(action)
+        }
+    }
+
+    private func entered(_ state: PocketMode.State) {
+        switch state {
+        case .capturing:
+            cancel(.utterance)
+            cancel(.sustainedSpeech)
+            isSpeechSustained = false
+            startTimer(.noSpeech, Timing.noSpeech) { $0.capturedNothing() }
+        case .thinking, .followUp, .armed:
+            endUtterance()
+        case .speaking:
+            mark = transcript.wordCount
+            isAfterWake = false
+            if isSpeechOn { followSpeech() }
+        case .off, .paused:
+            cancelAllTimers()
+            isSpeechOn = false
+            isSpeechSustained = false
+            clearUtterance()
+        }
+    }
+
+    private func perform(_ action: PocketMode.Action) {
+        switch action {
+        case .startListening:
+            break // `begin` did, so that it could say why when it can't.
+        case .pauseListening:
+            environment.audio.pause()
+        case .resumeListening:
+            do {
+                try environment.audio.resume()
+            } catch {
+                // After the rest of this event's actions.
+                Task { self.handle(.microphoneRefused) }
+            }
+        case .stopListening:
+            tearDown()
+        case .play(let cue):
+            if let earcon = Earcon(cue) {
+                environment.audio.play(earcon)
+            } else {
+                environment.speaker.speak("Listening again.")
+            }
+        case let .send(request, interruptRun):
+            send(request, interrupt: interruptRun)
+        case .abortRun:
+            abortRun()
+        case .stopPlayback:
+            environment.speaker.stop()
+            echoGuard.ended(at: now)
+        case .speakError(let message):
+            environment.speaker.speak(VoiceReply.spokenFailure(message))
+        case let .startTimer(timer, delay):
+            startTimer(.machine(timer), delay) { $0.timedOut(timer) }
+        case .cancelTimers:
+            for timer in PocketMode.Timer.allCases {
+                cancel(.machine(timer))
+            }
+        case .postResumeNotification:
+            problem = "Listening stopped. Tap Start to listen again."
+        case .logMicrophoneRefused:
+            OCLog.error(.audio, "iOS didn't give the microphone back")
+        }
+    }
+
+    private func timedOut(_ timer: PocketMode.Timer) {
+        // You had started to speak just before the window closed.
+        if timer == .followUp, isSpeechOn, environment.audio.isVoiceProcessingOn {
+            handle(.speechStarted)
+        } else {
+            handle(.timeout(timer))
+        }
+    }
+
+    // MARK: - Timers
+
+    private func startTimer(
+        _ name: TimerName, _ delay: Duration, _ action: @escaping @MainActor (PocketModeController) -> Void
+    ) {
+        timers[name]?.cancel()
+        let clock = environment.clock
+        timers[name] = Task { [weak self] in
+            try? await clock.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.timers[name] = nil
+            action(self)
+        }
+    }
+
+    private func cancel(_ name: TimerName) {
+        timers.removeValue(forKey: name)?.cancel()
+    }
+
+    private func cancelAllTimers() {
+        timers.values.forEach { $0.cancel() }
+        timers = [:]
+    }
+}
+
+// MARK: - Listening
+
+extension PocketModeController {
+    /// The recognizer heard something, or revised what it heard.
+    private func heard(_ piece: UtteranceTranscript.Piece) {
+        guard state.isListening else { return }
+        let hasChanged = transcript.add(piece)
+        if hasChanged {
+            lastWords = now
+            follow(transcript.text)
+        }
+        if state == .capturing, isSettling, transcript.isSettled {
+            finishRequest()
+        } else if piece.isFinal, state == .armed, transcript.wordCount > Self.longUtterance {
+            endUtterance()
+        }
+    }
+
+    private func follow(_ text: String) {
+        OCLog.debug(.voice, "Heard: \(text, privacy: .private)")
+        // A reply that says the wake phrase must not wake the app.
+        let isOwnVoice = state != .capturing && echoGuard.isSpeakingWakePhrase(at: now)
+        switch matcher.update(text, isFinal: false, at: now, ignoresWake: isOwnVoice) {
+        case .wake(let words):
+            wakes = matcher.hits
+            OCLog.count(.wakes)
+            isAfterWake = true
+            request = words
+            if state == .capturing {
+                startTimer(.noSpeech, Timing.noSpeech) { $0.capturedNothing() }
+            } else {
+                handle(.wake)
+                if !isSpeechOn { environment.recognizer.finalize() }
+            }
+        case .request(let words):
+            if isAfterWake { request = words }
+        case nil:
+            break
+        }
+        switch state {
+        case .capturing: capture()
+        case .speaking: checkBargeIn()
+        case .followUp: checkFollowUp()
+        default:
+            if !isSpeechOn { endUtteranceSoon() }
+        }
+    }
+
+    /// Silero heard speech start.
+    private func speechStarted() {
+        guard state.isListening else { return }
+        isSpeechOn = true
+        isSettling = false
+        for timer in [TimerName.endOfTurn, .settle, .utterance] {
+            cancel(timer)
+        }
+        if state == .speaking || state == .followUp {
+            mark = transcript.wordCount
+            followSpeech()
+        }
+    }
+
+    private func followSpeech() {
+        isSpeechSustained = false
+        startTimer(.sustainedSpeech, Timing.bargeIn - Timing.speechStartLag) { controller in
+            controller.isSpeechSustained = true
+            if controller.state == .speaking {
+                controller.checkBargeIn()
+            } else {
+                controller.checkFollowUp()
+            }
+        }
+    }
+
+    /// Silero heard speech end, a moment ago.
+    private func speechEnded() {
+        guard state.isListening else { return }
+        isSpeechOn = false
+        isSpeechSustained = false
+        lastSpeechEnd = now - Timing.speechEndLag
+        cancel(.sustainedSpeech)
+        switch state {
+        case .capturing:
+            environment.recognizer.finalize()
+            endOfTurnSoon()
+        case .speaking: checkBargeIn()
+        case .followUp: break
+        default: endUtteranceSoon()
+        }
+    }
+
+    // MARK: Barge-in and follow-up
+
+    /// What was said since the speech being followed began. With voice processing off, words that are
+    /// only the reply's own echo are left behind as they come.
+    private enum Overheard {
+        case nothing, echo, words(String)
+    }
+
+    private func overheard() -> Overheard {
+        let text = transcript.text(afterWords: mark)
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return .nothing }
+        guard echoGuard.isEcho(text, at: now) else { return .words(text) }
+        if !environment.audio.isVoiceProcessingOn {
+            mark = transcript.wordCount
+        }
+        return .echo
+    }
+
+    private func checkBargeIn() {
+        guard state == .speaking else { return }
+        switch overheard() {
+        case .echo:
+            return
+        case .nothing:
+            // Waiting for the recognizer would stop the reply too late. Without voice processing the
+            // speech could be the reply itself, so only words count then.
+            guard isSpeechSustained, environment.audio.isVoiceProcessingOn else { return }
+        case .words(let text):
+            if !isSpeechOn, StopCommand.isStopCommand(text) {
+                handle(.stopCommand)
+                return
+            }
+            // Without Silero, two words of your own stand in for 600 ms.
+            let isLong = environment.audio.detectsSpeech ? isSpeechSustained : text.split(separator: " ").count > 1
+            guard isLong else { return }
+        }
+        bargeIns += 1
+        OCLog.count(.bargeIns)
+        isAfterWake = false
+        handle(.bargeIn)
+        capture()
+    }
+
+    private func checkFollowUp() {
+        guard state == .followUp else { return }
+        switch overheard() {
+        case .echo: return
+        case .nothing:
+            guard isSpeechSustained, environment.audio.isVoiceProcessingOn else { return }
+        case .words: break
+        }
+        isAfterWake = false
+        handle(.speechStarted)
+        capture()
+    }
+
+    // MARK: The request
+
+    /// Takes the request as heard so far, and plans its end.
+    private func capture() {
+        guard state == .capturing else { return }
+        if !isAfterWake {
+            request = matcher.withoutLeadingPhrase(transcript.text(afterWords: mark))
+        }
+        heardText = request
+        if !request.isEmpty {
+            cancel(.noSpeech)
+            startTimer(.stuck, Timing.stuck) { controller in
+                controller.lastSpeechEnd = controller.lastWords
+                controller.finishRequest()
+            }
+        }
+        if !isSpeechOn { endOfTurnSoon() }
+    }
+
+    /// Plans the end of the request: after the grace period, counted from the last sound.
+    private func endOfTurnSoon() {
+        // Words follow the end of speech by a second or so. When they come much later, Silero missed them.
+        let sinceEnd = now - lastSpeechEnd
+        guard environment.audio.detectsSpeech, sinceEnd < .seconds(settings.gracePeriod) + Timing.wordLag else {
+            startTimer(.endOfTurn, max(Timing.quietTranscript, .seconds(settings.gracePeriod))) { controller in
+                controller.lastSpeechEnd = controller.lastWords
+                controller.endOfTurn()
+            }
+            return
+        }
+        let end = lastSpeechEnd + .seconds(settings.gracePeriod)
+        startTimer(.endOfTurn, max(end - now, Timing.lateWords)) { $0.endOfTurn() }
+    }
+
+    private func endOfTurn() {
+        // Only the wake phrase so far: `noSpeech` ends it.
+        guard state == .capturing, !request.isEmpty else { return }
+        if transcript.isSettled {
+            finishRequest()
+        } else {
+            isSettling = true
+            startTimer(.settle, Timing.settle) { $0.finishRequest() }
+        }
+    }
+
+    private func finishRequest() {
+        guard state == .capturing else { return }
+        let text = request
+        heardText = text
+        endOfSpeech = min(lastSpeechEnd, now)
+        OCLog.info(.voice, "Request: \(text, privacy: .private), \(text.count) characters")
+        handle(.speechEnded(request: text))
+    }
+
+    private func capturedNothing() {
+        guard state == .capturing else { return }
+        OCLog.info(.voice, "Nothing was said after the wake phrase")
+        handle(.speechEnded(request: ""))
+    }
+
+    // MARK: Utterances
+
+    private func endUtteranceSoon() {
+        startTimer(.utterance, Timing.utterance) { $0.endUtterance() }
+    }
+
+    /// The next words start a new utterance.
+    private func endUtterance() {
+        _ = matcher.update(transcript.text, isFinal: true, at: now, ignoresWake: true)
+        misses = matcher.misses
+        transcript.startNew(at: environment.recognizer.position)
+        clearUtterance()
+    }
+
+    private func clearUtterance() {
+        for timer in [TimerName.endOfTurn, .settle, .noSpeech, .stuck, .utterance] {
+            cancel(timer)
+        }
+        mark = 0
+        isAfterWake = false
+        isSettling = false
+        request = ""
+    }
+}
+
+extension PocketMode.State {
+    /// Whether what is heard matters.
+    var isListening: Bool {
+        switch self {
+        case .off, .paused: return false
+        case .armed, .capturing, .thinking, .speaking, .followUp: return true
+        }
+    }
+
+    /// Without the request.
+    var logName: String {
+        switch self {
+        case .off: return "off"
+        case .armed: return "armed"
+        case .capturing: return "capturing"
+        case .thinking(let unsent): return unsent == nil ? "thinking" : "waiting for the connection"
+        case .speaking: return "speaking"
+        case .followUp: return "follow-up"
+        case .paused: return "paused"
+        }
+    }
+}
+
+// MARK: - Diagnostics
+
+extension PocketModeController {
+    /// For Diagnostics and its export: states, counts and times, never words or names.
+    var diagnosticLines: [String] {
+        let voiceProcessing = environment.audio.isVoiceProcessingOn ? "on" : "off"
+        let silero = environment.audio.detectsSpeech ? "loaded" : "not loaded"
+        var lines = [
+            "Pocket mode: \(state.logName)",
+            "Recognizer: \(recognizerName ?? "not running")"
+        ]
+        if state != .off {
+            lines.append("Voice processing \(voiceProcessing), Silero \(silero)")
+        }
+        lines.append("Since Pocket mode started: \(wakes) wakes, \(misses) near misses, \(bargeIns) interruptions")
+        return lines + timings.lines
+    }
+}

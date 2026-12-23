@@ -269,6 +269,9 @@ struct AppSettings: Codable, Equatable {
     /// Whether wake word detection is enabled (OpenClaw mode only)
     var wakeWordEnabled: Bool = true
 
+    /// OpenVision OC: Pocket mode's settings (OpenVision/OC/Voice/PocketVoiceSettings.swift)
+    var pocketVoice = PocketVoiceSettings()
+
     /// Play activation chime on wake word detection
     var playActivationSound: Bool = true
 

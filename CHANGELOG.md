@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 3.2 · Voice in the app (2026-12-22)
+
+#### Added
+- Pocket mode, with the app open: say "Hey Jarvis" and your question, and the reply is spoken sentence by sentence as it streams in; ask again within about 6 seconds without the wake phrase; talk over the reply, or say "Hey Jarvis, stop", to stop it and its run
+- Speech recognition on the phone only, in Indian English when it's supported, with an Automatic or Dictation setting (decision 102)
+- A new Voice tab: state, active microphone, what was heard, the reply, and what to do when Pocket mode can't start (decision 101)
+- Sounds for armed, listening, sent, still working, error, stopped and pairing needed
+- Voice settings: wake phrase, words to listen for, silence before sending, follow-up window and wait times
+- Diagnostics: each turn's times from the end of speech to sent, first text and first audio, with the recognizer, and the median for each recognizer
+- Spoken requests start with a `[voice]` tag that the app never shows, so the agent can answer them for the ear and typed ones as usual
+- `docs/fork/openclaw/glasses-voice/`: the spoken-answer rules for the glasses session and how to give it a fast model (decision 105)
+- Device tests D32 to D34, build 5.3's results in the run log, and decisions 101 to 105
+
+#### Changed
+- Replies are spoken with the best Indian English voice installed, unless you pick one, and through the app's own audio engine, so that echo cancellation covers them (decision 104)
+- The Voice tab no longer has POV recording, live video or the spoken "take a photo" and "start taking notes"; meeting notes start in the Meetings tab
+- Delete everything also stops Pocket mode and clears its timings
+
 ### Fix · Chat replies from build 4.1's device tests (2026-12-21)
 
 #### Fixed
