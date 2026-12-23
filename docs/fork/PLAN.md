@@ -356,6 +356,8 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 - Keep the session's category `playAndRecord`, mode `voiceChat`, with Bluetooth hands-free allowed, as upstream does. Barge-in needs Apple's echo cancellation, which removes only what its own audio engine plays: so the app turns on the engine's voice processing, and plays speech (rendered with `AVSpeechSynthesizer.write`) and earcons through that engine. As a backstop, words that are in the sentence being spoken never interrupt it, the wake phrase included (decision 104).
 - While the mic is in use, the glasses run the Bluetooth hands-free profile: 8 kHz mono in, phone-call quality out. Don't switch to the high-quality profile for replies; every switch costs about a second of dead audio and can drop the mic.
 - Make the glasses the preferred input whenever they are connected, and show the active input on screen.
+- All engine and session work runs on one queue, off the main thread, and audio notifications are observed without making the poster wait: an engine waits for its observers, so an observer on the main queue can deadlock the app (decision 106).
+- A route notification alone never restarts the engine, because starting voice processing sets some off. Once the route has settled (0.3 s without a notification, 3 s at most), restart only if the input or output device changed or the engine stopped. After 3 quick restarts on a route, run without voice processing, and try it again at 5, 20 and 60 s while nobody is speaking (decision 107).
 - Pause listening when the glasses are taken off (the toolkit's worn state) and resume when they are back on.
 
 **Speech recognition**
@@ -521,7 +523,7 @@ Fork upstream and keep the fork easy to rebase: new code goes in its own folders
 
 - Fork `rayl15/OpenVision` to your account as `openvision-oc` (public, see section 4). Keep a `upstream-main` branch that mirrors upstream; `main` is the fork.
 - Once a month, merge upstream into `main` on a branch, run CI and the device checklist, then merge.
-- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `AudioSessionManager.swift` (preferred input), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), `MainTabView.swift` (the Chat and Voice tabs only, decisions 85 and 101), `SpeechActivityDetector.swift` (its minimum silence only, decision 103), the wake phrase's wording in `OnboardingView.swift` and `MeetingsView.swift` (decision 101), and `ConversationListView.swift` (History's message text and preview only, decision 94). Anything else stays untouched.
+- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), `MainTabView.swift` (the Chat and Voice tabs only, decisions 85 and 101), `SpeechActivityDetector.swift` (its minimum silence only, decision 103), `MeetingTranscriber.swift` and `SessionRecorder.swift` (how they observe and let go of their audio engine only, decision 106), the wake phrase's wording in `OnboardingView.swift` and `MeetingsView.swift` (decision 101), and `ConversationListView.swift` (History's message text and preview only, decision 94). Anything else stays untouched.
 - Offer upstream a pull request with device-identity pairing and protocol v4 once it works on your device.
 
 **Layout of new code**
@@ -536,7 +538,8 @@ OpenVision/OC/                    all new app code for the fork
   Voice/
     PocketModeController.swift    drives the state machine in section 7
     OnDeviceRecognizer.swift      SpeechAnalyzer, with the older recognizer as fallback
-    VoiceAudio.swift              the audio engine: microphone, speech and earcons
+    VoiceAudio.swift              microphone, speech and earcons: when the engine restarts
+    VoiceEngine.swift             the audio engine and session, on their own queue
     SentenceSpeaker.swift         TTS queue
     PocketVoiceView.swift         the Voice tab, with its settings screen
   Glasses/

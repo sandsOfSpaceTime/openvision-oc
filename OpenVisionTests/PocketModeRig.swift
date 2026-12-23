@@ -43,13 +43,37 @@ final class FakeAudio: PocketAudio {
     private(set) var isRunning = false
     private(set) var played: [Earcon] = []
 
-    func start(feed: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws { try resume() }
-    func pause() { isRunning = false }
-    func resume() throws {
+    /// Set to hold `start` until `letStart`, as a slow engine does.
+    var isSlow = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var epoch = 0
+
+    func start(feed: @escaping @Sendable (AVAudioPCMBuffer) -> Void) async throws {
+        epoch += 1
+        let mine = epoch
+        if isSlow { await withCheckedContinuation { held = $0 } }
+        guard epoch == mine else { throw CancellationError() }
         if let error { throw error }
         isRunning = true
     }
-    func stop() { isRunning = false }
+    func letStart() {
+        held?.resume()
+        held = nil
+    }
+    var isStarting: Bool { held != nil }
+    func pause() { stop() }
+    func resume(whenRefused: @escaping @MainActor () -> Void) {
+        if error == nil {
+            isRunning = true
+        } else {
+            Task { whenRefused() }
+        }
+    }
+    func released() async {}
+    func stop() {
+        epoch += 1
+        isRunning = false
+    }
     func play(_ earcon: Earcon) { played.append(earcon) }
 }
 
@@ -122,7 +146,7 @@ final class PocketRig {
     }
 
     func tearDown() {
-        pocketMode.stop()
+        pocketMode.stop(.button)
         gateway.tearDown()
     }
 

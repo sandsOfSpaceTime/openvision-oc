@@ -344,6 +344,16 @@ jobs:
             ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 \
             lint --no-cache --reporter github-actions-logging
 
+      - name: No audio observer on the main queue
+        # One rule over OpenVision/OC and two upstream files (decision 106). The files are checked first:
+        # SwiftLint skips a missing one without a word.
+        run: |
+          test -f OpenVision/Services/Meetings/MeetingTranscriber.swift
+          test -f OpenVision/Services/Recording/SessionRecorder.swift
+          docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 \
+            lint --no-cache --config .swiftlint-audio.yml --reporter github-actions-logging
+
   pins:
     name: Package pins
     runs-on: ubuntu-latest

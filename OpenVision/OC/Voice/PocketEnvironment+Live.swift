@@ -9,7 +9,7 @@ extension PocketEnvironment {
     static func live() -> PocketEnvironment {
         let clock = ContinuousClock()
         let launch = clock.now
-        let audio = VoiceAudio()
+        let audio = VoiceAudio.live(clock: clock, now: { launch.duration(to: clock.now) })
         return PocketEnvironment(
             gateway: .shared,
             recognizer: OnDeviceRecognizer(),

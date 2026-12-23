@@ -154,8 +154,7 @@ final class SessionRecorder: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
             configObserver = nil
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
+        dropEngine()
 
         DispatchQueue.main.async { self.isRecording = false }
 
@@ -515,10 +514,8 @@ final class SessionRecorder: ObservableObject {
         // When another audio consumer (e.g. a live-video backend) starts or the route changes, the
         // shared input is reconfigured and our engine silently stops delivering buffers. Re-arm the
         // tap on the new format so recording keeps capturing audio through that transition.
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange,
-            object: audioEngine, queue: .main) { [weak self] _ in
-                self?.restartMicAfterConfigChange()
+        configObserver = AudioNotifications.observe(.AVAudioEngineConfigurationChange, object: audioEngine) { [weak self] _ in
+            DispatchQueue.main.async { self?.restartMicAfterConfigChange() }
         }
     }
 
@@ -554,9 +551,14 @@ final class SessionRecorder: ObservableObject {
         // format and restart. Don't re-arm immediately — installing a tap mid-transition is what
         // crashed with a format-mismatch exception. Wait for the route to settle, then retry a
         // few times. A short audio gap at the transition is expected and acceptable.
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
+        dropEngine()
         scheduleMicRearm(attempt: 1)
+    }
+
+    /// OpenVision OC: an engine is stopped and released off the main thread (decision 106).
+    private func dropEngine() {
+        AudioEngineQueue.retire(audioEngine)
+        audioEngine = AVAudioEngine()
     }
 
     private func scheduleMicRearm(attempt: Int) {

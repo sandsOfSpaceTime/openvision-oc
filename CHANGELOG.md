@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Fix · Audio restarts and freezes from build 6.4's device tests (2026-12-23)
+
+#### Fixed
+- The app froze and iOS closed it when Pocket mode's audio engine restarted: the main thread and the engine waited for each other. Engine work now runs on its own queue, and no audio notification waits for the main thread, in meeting notes and the recorder too (decision 106)
+- Without the glasses, "Hey Jarvis" was never heard, because the engine restarted every second. It now restarts only when the microphone or speaker changes or the engine stops, and only a few times in a row (decision 107)
+- One failed start during a route change turned echo cancellation off for the rest of the session. It waits for the route to settle, and tries again later while nobody is speaking (decision 107)
+- Pocket mode could switch itself off: a tap on Start that was handled late counted as Stop (decision 108)
+- A sentence cut off by an engine restart is said again, instead of counting as heard
+
+#### Added
+- Diagnostics: why Pocket mode stopped, why the audio engine started again, and how often
+- A lint rule against audio observers that make an engine wait for the main thread
+- Device tests D35 and D36, build 6.4's results in the run log, and decisions 106 to 108
+
+#### Changed
+- The spoken-answer rules say more clearly that typed messages keep Markdown (D34)
+
 ### Session 3.2 · Voice in the app (2026-12-22)
 
 #### Added

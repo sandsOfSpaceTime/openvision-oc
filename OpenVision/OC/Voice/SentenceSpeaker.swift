@@ -38,6 +38,8 @@ final class SentenceSpeaker: PocketSpeaker {
     private static let firstSlice = 0.02
     /// With no buffer for this long, a sentence is given up.
     static let stallLimit = Duration.seconds(5)
+    /// A sentence the engine loses this often is given up.
+    static let lossLimit = 3
 
     var onStart: (@MainActor (String) -> Void)?
     var onIdle: (@MainActor () -> Void)?
@@ -47,6 +49,8 @@ final class SentenceSpeaker: PocketSpeaker {
         let id: Int
         let text: String
         var isRendered = false
+        /// How often the engine was lost under it.
+        var losses = 0
     }
 
     private let output: any SpeechOutput
@@ -73,13 +77,19 @@ final class SentenceSpeaker: PocketSpeaker {
     }
 
     func prepare() {
+        cancelRendering()
+        sentences = []
         voice = pickVoice()
     }
 
     func speak(_ sentence: String) {
-        lastId += 1
-        sentences.append(Sentence(id: lastId, text: sentence))
+        add(sentence, losses: 0)
         renderNext()
+    }
+
+    private func add(_ text: String, losses: Int) {
+        lastId += 1
+        sentences.append(Sentence(id: lastId, text: text, losses: losses))
     }
 
     func stop() {
@@ -93,13 +103,18 @@ final class SentenceSpeaker: PocketSpeaker {
     }
 
     func restart() {
-        let lost = sentences.map(\.text)
+        let lost = sentences
         guard !lost.isEmpty else { return }
         cancelRendering()
         sentences = []
         output.stopSpeech()
-        for sentence in lost {
-            speak(sentence)
+        for sentence in lost where sentence.losses < Self.lossLimit {
+            add(sentence.text, losses: sentence.losses + 1)
+        }
+        if isIdle {
+            onIdle?()
+        } else {
+            renderNext()
         }
     }
 
@@ -130,7 +145,7 @@ final class SentenceSpeaker: PocketSpeaker {
             }
             guard let converted = converter.convert(buffer) else { return }
             if hasStarted {
-                _ = self.output.play(converted, whenPlayed: {})
+                self.output.play(converted, whenDone: { _ in })
             } else {
                 hasStarted = true
                 self.playFirst(converted, of: next)
@@ -142,12 +157,12 @@ final class SentenceSpeaker: PocketSpeaker {
     private func playFirst(_ buffer: AVAudioPCMBuffer, of sentence: Sentence) {
         let count = min(AVAudioFrameCount(buffer.format.sampleRate * Self.firstSlice), buffer.frameLength)
         guard let first = buffer.slice(from: 0, count: count) else { return }
-        _ = output.play(first) { [weak self] in
-            guard let self, self.sentences.contains(where: { $0.id == sentence.id }) else { return }
+        output.play(first) { [weak self] outcome in
+            guard outcome == .played, let self, self.sentences.contains(where: { $0.id == sentence.id }) else { return }
             self.onStart?(sentence.text)
         }
         if let rest = buffer.slice(from: count, count: buffer.frameLength - count) {
-            _ = output.play(rest, whenPlayed: {})
+            output.play(rest, whenDone: { _ in })
         }
     }
 
@@ -160,10 +175,14 @@ final class SentenceSpeaker: PocketSpeaker {
         // A short silence ends every sentence: its end is the sentence's end, and a natural pause.
         let end = output.speechFormat.flatMap { AVAudioPCMBuffer.silence(0.12, format: $0) }
         if let last {
-            _ = output.play(last, whenPlayed: {})
+            output.play(last, whenDone: { _ in })
         }
-        let isPlaying = end.map { output.play($0) { [weak self] in self?.finish(id) } } ?? false
-        if !isPlaying {
+        if let end {
+            // When it was lost, `restart` says the sentence again.
+            output.play(end) { [weak self] outcome in
+                if outcome == .played { self?.finish(id) }
+            }
+        } else {
             finish(id)
         }
         renderNext()
