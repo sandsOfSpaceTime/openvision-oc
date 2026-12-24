@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 3.3 · Pocket mode with the phone locked (2026-12-24)
+
+#### Added
+- After a call, Siri or "Hey Meta", Pocket mode tries the microphone for about 5 s and says "Listening again". If iOS refuses, you hear the stopped sound and get a "Tap to resume" notification, and it listens again when the app is on screen (decision 110)
+- Lost glasses Bluetooth moves listening to the phone's microphone, and says so
+- Taking the glasses off pauses listening, and putting them on goes on. After 10 minutes off, Pocket mode stops (decision 111)
+- One spoken warning when the glasses' battery drops below 15%
+- "Start OpenVision" and "Stop OpenVision" for Siri and Shortcuts (decision 112)
+- Every stop and pause has its sound, a reason in Diagnostics and a count
+- A UI test with mock glasses: taking them off pauses Pocket mode
+- Device tests D37 to D40, and decisions 109 to 112
+
+#### Changed
+- Meeting summaries that need an on-device model wait while Pocket mode runs. After meeting notes, the summary is written before Pocket mode starts again (decision 109)
+- "Listening again" is said once the microphone is back, no longer before
+
 ### Fix · Audio restarts and freezes from build 6.4's device tests (2026-12-23)
 
 #### Fixed

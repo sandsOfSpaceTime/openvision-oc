@@ -65,6 +65,7 @@ private final class EngineLab: @unchecked Sendable {
         /// Starts with voice processing that fail.
         var refusals = 0
         var refusesAll = false
+        var isHandsFree = false
         var postsChangeAtStart = false
     }
 
@@ -124,6 +125,7 @@ final class VoiceAudioTests: XCTestCase {
     private var losses = 0
     private var failures = 0
     private var isQuiet = true
+    private var glassesLost = 0
 
     override func setUp() async throws {
         let lab = EngineLab()
@@ -131,7 +133,8 @@ final class VoiceAudioTests: XCTestCase {
         let clock = clock
         let session = PocketAudioSession(
             activate: { lab.set { $0.activations += 1 } }, deactivate: { lab.set { $0.deactivations += 1 } }, preferGlasses: {},
-            devices: { lab.counts.devices }, inputName: { lab.counts.devices.input ?? "" }
+            devices: { lab.counts.devices }, inputName: { lab.counts.devices.input ?? "" },
+            isHandsFree: { lab.counts.isHandsFree }
         )
         let host = VoiceEngineHost(
             session: session,
@@ -146,11 +149,12 @@ final class VoiceAudioTests: XCTestCase {
         audio = VoiceAudio(host: host, clock: clock, now: { clock.now.offset }, detector: nil)
         audio.events.playbackLost = { [weak self] in self?.losses += 1 }
         audio.events.failed = { [weak self] in self?.failures += 1 }
+        audio.events.glassesLost = { [weak self] in self?.glassesLost += 1 }
         audio.events.isQuiet = { [weak self] in self?.isQuiet ?? true }
     }
 
     override func tearDown() async throws {
-        audio.stop()
+        audio.stop(playing: nil)
         await audio.released()
         audio = nil
         lab = nil
@@ -199,7 +203,7 @@ final class VoiceAudioTests: XCTestCase {
             await pass(.milliseconds(600))
         }
         XCTAssertGreaterThanOrEqual(lab.counts.builds.count, 10)
-        audio.stop()
+        audio.stop(playing: nil)
         await audio.released()
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(lab.counts.ends, lab.counts.builds.count, "every engine was released")
@@ -286,7 +290,7 @@ final class VoiceAudioTests: XCTestCase {
     func testStopDuringAStartWins() async throws {
         let starting = Task { try await self.start() }
         while lab.counts.activations == 0 { await Task.yield() }
-        audio.stop()
+        audio.stop(playing: nil)
         await breathe()
         do {
             try await starting.value
@@ -296,6 +300,56 @@ final class VoiceAudioTests: XCTestCase {
         }
         XCTAssertFalse(lab.engine?.isRunning ?? false)
         XCTAssertGreaterThanOrEqual(lab.counts.deactivations, 1)
+    }
+
+    func testLostGlassesAreAnnouncedOnceThePhoneListens() async throws {
+        lab.set {
+            $0.devices = .init(input: "glasses", output: "glasses")
+            $0.isHandsFree = true
+        }
+        try await start()
+        await pass(.seconds(1))
+        XCTAssertTrue(audio.usesGlasses)
+        lab.set {
+            $0.devices = .init(input: "phone", output: "speaker")
+            $0.isHandsFree = false
+        }
+        changeRoute()
+        await pass(.seconds(1))
+        XCTAssertEqual(glassesLost, 1)
+        XCTAssertFalse(audio.usesGlasses)
+    }
+
+    // MARK: After an interruption
+
+    func testTheMicrophoneIsTriedForSecondsAfterAnInterruption() async throws {
+        try await start()
+        audio.pause(playing: nil)
+        lab.set { $0.refusesAll = true }
+        var isBack: Bool?
+        audio.resume { isBack = $0 }
+        await pass(.seconds(3))
+        XCTAssertNil(isBack, "still trying")
+        lab.set { $0.refusesAll = false }
+        await pass(.seconds(4))
+        XCTAssertEqual(isBack, true)
+    }
+
+    func testARefusedMicrophoneIsGivenUp() async throws {
+        try await start()
+        audio.pause(playing: nil)
+        lab.set { $0.refusesAll = true }
+        var isBack: Bool?
+        audio.resume { isBack = $0 }
+        await pass(.seconds(12))
+        XCTAssertEqual(isBack, false)
+    }
+
+    func testTheSessionIsFreeOnceReleased() async throws {
+        try await start()
+        audio.stop(playing: .stopped)
+        await audio.released()
+        XCTAssertEqual(lab.counts.deactivations, 1)
     }
 
     // MARK: Voice processing

@@ -106,4 +106,5 @@ enum DiagnosticsCounter: String {
     case pocketModeStarts = "Pocket mode: started"
     case wakes = "Pocket mode: wake phrase heard"
     case bargeIns = "Pocket mode: replies interrupted"
+    case listeningStops = "Pocket mode: listening stopped"
 }

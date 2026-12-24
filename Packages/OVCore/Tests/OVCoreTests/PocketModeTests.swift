@@ -24,7 +24,8 @@ struct PocketModeTests {
         .start, .stop, .wake, .speechStarted, .speechEnded(request: question), .speechEnded(request: "  "),
         .speechEnded(request: "Stop."), .stopCommand, .firstSentence, .replyEnded, .replyFailed(message: error),
         .bargeIn, .interruptionBegan, .interruptionEnded, .microphoneRefused, .glassesOff, .glassesOn,
-        .connectionLost, .connectionRestored, .timeout(.stillWorking), .timeout(.giveUp), .timeout(.followUp)
+        .microphoneReturned, .microphoneMoved, .connectionLost, .connectionRestored, .timeout(.stillWorking),
+        .timeout(.giveUp), .timeout(.followUp), .timeout(.longInterruption), .timeout(.glassesOff)
     ]
 
     struct Row: Sendable, CustomTestStringConvertible {
@@ -40,9 +41,13 @@ struct PocketModeTests {
         }
     }
 
-    static let pause: [Action] = [.cancelTimers, .stopPlayback, .pauseListening]
+    static let longInterruption = Action.startTimer(.longInterruption, .seconds(20))
+    static let glassesTimer = Action.startTimer(.glassesOff, .seconds(600))
+    static let pause: [Action] = [.cancelTimers, .stopPlayback, .pauseListening, longInterruption]
+    static let takeOff: [Action] = [.cancelTimers, .stopPlayback, .play(.stopped), .muteListening, glassesTimer]
     static let toOff: [Action] = [.cancelTimers, .stopPlayback, .stopListening]
-    static let refused: [Action] = [.stopListening, .play(.stopped), .postResumeNotification, .logMicrophoneRefused]
+    static let refused: [Action] = toOff + [.postResumeNotification, .logMicrophoneRefused]
+    static let forgotten: [Action] = toOff + [.postResumeNotification]
     static let thinkingTimers: [Action] = [
         .startTimer(.stillWorking, .seconds(30)), .startTimer(.giveUp, .seconds(120))
     ]
@@ -55,10 +60,12 @@ struct PocketModeTests {
         Row(from: .armed, event: .stop, next: .off, actions: toOff),
         Row(from: .armed, event: .wake, next: .capturing, actions: [.play(.capturing)]),
         Row(from: .armed, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
-        Row(from: .armed, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .armed, event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
         Row(from: .armed, event: .microphoneRefused, next: .off, actions: refused),
+        Row(from: .armed, event: .microphoneMoved, next: .armed, actions: [.play(.listeningAgain)]),
 
         Row(from: .capturing, event: .stop, next: .off, actions: toOff),
+        Row(from: .capturing, event: .microphoneRefused, next: .off, actions: refused),
         Row(
             from: .capturing, event: .speechEnded(request: question), next: .thinking(unsent: nil),
             actions: [.send(request: question, interruptRun: false), .play(.sent)] + thinkingTimers
@@ -76,9 +83,10 @@ struct PocketModeTests {
         Row(from: .capturing, event: .speechEnded(request: "Stop."), next: .armed, actions: [.abortRun]),
         Row(from: .capturing, event: .stopCommand, next: .armed, actions: [.abortRun]),
         Row(from: .capturing, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
-        Row(from: .capturing, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .capturing, event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
 
         Row(from: .thinking(unsent: nil), event: .stop, next: .off, actions: toOff),
+        Row(from: .thinking(unsent: nil), event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .thinking(unsent: nil), event: .wake, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
         Row(from: .thinking(unsent: nil), event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
         Row(from: .thinking(unsent: nil), event: .firstSentence, next: .speaking, actions: [.cancelTimers]),
@@ -91,7 +99,7 @@ struct PocketModeTests {
             actions: [.cancelTimers, .play(.error), .speakError(error)]
         ),
         Row(from: .thinking(unsent: nil), event: .interruptionBegan, next: .paused(.interruption), actions: pause),
-        Row(from: .thinking(unsent: nil), event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .thinking(unsent: nil), event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
         Row(
             from: .thinking(unsent: nil), event: .timeout(.stillWorking), next: .thinking(unsent: nil),
             actions: [.play(.stillWorking)]
@@ -100,13 +108,14 @@ struct PocketModeTests {
             actions: [.cancelTimers, .play(.armed)]),
 
         Row(from: .thinking(unsent: question), event: .stop, next: .off, actions: toOff),
+        Row(from: .thinking(unsent: question), event: .microphoneRefused, next: .off, actions: refused),
         Row(
             from: .thinking(unsent: question), event: .wake, next: .capturing,
             actions: [.cancelTimers, .play(.capturing)]
         ),
         Row(from: .thinking(unsent: question), event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
         Row(from: .thinking(unsent: question), event: .interruptionBegan, next: .paused(.interruption), actions: pause),
-        Row(from: .thinking(unsent: question), event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .thinking(unsent: question), event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
         Row(
             from: .thinking(unsent: question), event: .connectionRestored, next: .thinking(unsent: nil),
             actions: [.send(request: question, interruptRun: false), .play(.sent)]
@@ -119,6 +128,7 @@ struct PocketModeTests {
             actions: [.cancelTimers, .play(.error)]),
 
         Row(from: .speaking, event: .stop, next: .off, actions: toOff),
+        Row(from: .speaking, event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .speaking, event: .wake, next: .capturing, actions: [.stopPlayback, .abortRun, .play(.capturing)]),
         Row(from: .speaking, event: .bargeIn, next: .capturing, actions: [.stopPlayback, .abortRun, .play(.capturing)]),
         Row(from: .speaking, event: .stopCommand, next: .armed, actions: [.stopPlayback, .abortRun]),
@@ -128,35 +138,51 @@ struct PocketModeTests {
             actions: [.play(.error), .speakError(error)]
         ),
         Row(from: .speaking, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
-        Row(from: .speaking, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .speaking, event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
 
         Row(from: .followUp, event: .stop, next: .off, actions: toOff),
+        Row(from: .followUp, event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .followUp, event: .wake, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
         Row(from: .followUp, event: .speechStarted, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
         Row(from: .followUp, event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
         Row(from: .followUp, event: .timeout(.followUp), next: .armed, actions: []),
         Row(from: .followUp, event: .interruptionBegan, next: .paused(.interruption), actions: pause),
-        Row(from: .followUp, event: .glassesOff, next: .paused(.glassesOff), actions: pause),
+        Row(from: .followUp, event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
 
         Row(from: .paused(.interruption), event: .stop, next: .off, actions: toOff),
-        Row(
-            from: .paused(.interruption), event: .interruptionEnded, next: .armed,
-            actions: [.resumeListening, .play(.listeningAgain)]
-        ),
-        Row(from: .paused(.interruption), event: .glassesOff, next: .paused([.interruption, .glassesOff]), actions: []),
+        Row(from: .paused(.interruption), event: .interruptionBegan, next: .paused(.interruption),
+            actions: [.pauseListening, longInterruption]),
+        Row(from: .paused(.interruption), event: .interruptionEnded, next: .paused(.interruption),
+            actions: [.resumeListening]),
+        Row(from: .paused(.interruption), event: .microphoneReturned, next: .armed,
+            actions: [.cancelTimers, .play(.listeningAgain)]),
+        Row(from: .paused(.interruption), event: .glassesOff, next: .paused([.interruption, .glassesOff]),
+            actions: [.muteListening, glassesTimer]),
         Row(from: .paused(.interruption), event: .microphoneRefused, next: .off, actions: refused),
+        Row(from: .paused(.interruption), event: .timeout(.longInterruption), next: .paused(.interruption),
+            actions: [.postResumeNotification]),
 
         Row(from: .paused(.glassesOff), event: .stop, next: .off, actions: toOff),
-        Row(from: .paused(.glassesOff), event: .glassesOn, next: .armed, actions: [.resumeListening, .play(.armed)]),
+        Row(from: .paused(.glassesOff), event: .glassesOn, next: .armed,
+            actions: [.cancelTimers, .unmuteListening, .play(.armed)]),
         Row(from: .paused(.glassesOff), event: .interruptionBegan, next: .paused([.interruption, .glassesOff]),
-            actions: []),
+            actions: [.pauseListening, longInterruption]),
         Row(from: .paused(.glassesOff), event: .microphoneRefused, next: .off, actions: refused),
+        Row(from: .paused(.glassesOff), event: .timeout(.glassesOff), next: .off, actions: forgotten),
 
         Row(from: .paused([.interruption, .glassesOff]), event: .stop, next: .off, actions: toOff),
-        Row(from: .paused([.interruption, .glassesOff]), event: .interruptionEnded, next: .paused(.glassesOff),
+        Row(from: .paused([.interruption, .glassesOff]), event: .interruptionBegan,
+            next: .paused([.interruption, .glassesOff]), actions: [.pauseListening, longInterruption]),
+        Row(from: .paused([.interruption, .glassesOff]), event: .interruptionEnded,
+            next: .paused([.interruption, .glassesOff]), actions: [.resumeListening]),
+        Row(from: .paused([.interruption, .glassesOff]), event: .microphoneReturned, next: .paused(.glassesOff),
             actions: []),
-        Row(from: .paused([.interruption, .glassesOff]), event: .glassesOn, next: .paused(.interruption), actions: []),
-        Row(from: .paused([.interruption, .glassesOff]), event: .microphoneRefused, next: .off, actions: refused)
+        Row(from: .paused([.interruption, .glassesOff]), event: .glassesOn, next: .paused(.interruption),
+            actions: [.unmuteListening]),
+        Row(from: .paused([.interruption, .glassesOff]), event: .microphoneRefused, next: .off, actions: refused),
+        Row(from: .paused([.interruption, .glassesOff]), event: .timeout(.longInterruption),
+            next: .paused([.interruption, .glassesOff]), actions: [.postResumeNotification]),
+        Row(from: .paused([.interruption, .glassesOff]), event: .timeout(.glassesOff), next: .off, actions: forgotten)
     ]
 
     /// Ends speech with `request` and returns the first action it asks for: the send, if any.
@@ -331,20 +357,50 @@ extension PocketModeTests {
     func callThenGlassesOff() {
         var mode = Self.machine(.speaking, running: true)
         #expect(mode.handle(.interruptionBegan) == Self.pause)
-        #expect(mode.handle(.glassesOff).isEmpty)
-        #expect(mode.handle(.interruptionEnded).isEmpty)
+        #expect(mode.handle(.glassesOff) == [.muteListening, Self.glassesTimer])
+        // The microphone comes back for the glasses' sake, still muted.
+        #expect(mode.handle(.interruptionEnded) == [.resumeListening])
+        #expect(mode.handle(.microphoneReturned).isEmpty)
         #expect(mode.state == .paused(.glassesOff))
-        #expect(mode.handle(.glassesOn) == [.resumeListening, .play(.armed)])
+        #expect(mode.handle(.glassesOn) == [.cancelTimers, .unmuteListening, .play(.armed)])
+        #expect(mode.state == .armed)
+    }
+
+    @Test("Nothing says it listens again before the microphone is back")
+    func resumesOnceTheMicrophoneIsBack() {
+        var mode = Self.machine(.paused(.interruption))
+        #expect(mode.handle(.interruptionEnded) == [.resumeListening])
+        #expect(mode.state == .paused(.interruption))
+        #expect(mode.handle(.microphoneReturned) == [.cancelTimers, .play(.listeningAgain)])
         #expect(mode.state == .armed)
     }
 
     @Test("The microphone refused after a call: off, then re-armed when the app is back on screen")
     func microphoneRefused() {
         var mode = Self.machine(.paused(.interruption))
-        #expect(mode.handle(.interruptionEnded) == [.resumeListening, .play(.listeningAgain)])
+        _ = mode.handle(.interruptionEnded)
         #expect(mode.handle(.microphoneRefused) == Self.refused)
         #expect(mode.state == .off)
         #expect(mode.handle(.start) == [.startListening, .play(.armed)])
+    }
+
+    @Test("Every way to stop or pause plays the stopped cue")
+    func neverSilentlyDeaf() {
+        for state in Self.states where state != .off {
+            for event in Self.events {
+                var mode = Self.machine(state)
+                let actions = mode.handle(event)
+                let stops: Bool
+                switch (state, mode.state) {
+                case (.paused, .paused): continue
+                case (_, .off), (_, .paused): stops = true
+                default: stops = false
+                }
+                let hasCue = actions.contains(.stopListening) || actions.contains(.pauseListening)
+                    || actions.contains(.play(.stopped))
+                #expect(hasCue == stops, "\(state) + \(event)")
+            }
+        }
     }
 
     @Test("A stop word heard while armed, without the wake phrase, does nothing")

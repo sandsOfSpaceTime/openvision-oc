@@ -3,6 +3,7 @@
 // control (docs/fork/PLAN.md section 12, layer 2). Time is GatewayRig's clock, so nothing sleeps.
 
 import AVFoundation
+import Combine
 import OVCore
 import XCTest
 @testable import OpenVision
@@ -37,6 +38,8 @@ final class FakeRecognizer: PocketRecognizer {
 final class FakeAudio: PocketAudio {
     var isVoiceProcessingOn = true
     var inputName = "Test glasses"
+    var usesGlasses = true
+    var isMuted = false
     var detectsSpeech = true
     var events = PocketAudioEvents()
     var error: (any Error)?
@@ -61,18 +64,21 @@ final class FakeAudio: PocketAudio {
         held = nil
     }
     var isStarting: Bool { held != nil }
-    func pause() { stop() }
-    func resume(whenRefused: @escaping @MainActor () -> Void) {
-        if error == nil {
-            isRunning = true
-        } else {
-            Task { whenRefused() }
+    func pause(playing cue: Earcon?) { stop(playing: cue) }
+    func resume(whenDone: @escaping @MainActor (_ isBack: Bool) -> Void) {
+        epoch += 1
+        let mine = epoch
+        Task {
+            guard epoch == mine else { return }
+            isRunning = error == nil
+            whenDone(isRunning)
         }
     }
     func released() async {}
-    func stop() {
+    func stop(playing cue: Earcon?) {
         epoch += 1
         isRunning = false
+        if let cue { played.append(cue) }
     }
     func play(_ earcon: Earcon) { played.append(earcon) }
 }
@@ -119,6 +125,11 @@ final class PocketRig {
     let speaker = FakeSpeaker()
     var settings = PocketVoiceSettings()
     var permissionProblem: String?
+    let glasses = PassthroughSubject<GlassesReading, Never>()
+    let cameOnScreen = PassthroughSubject<Void, Never>()
+    var isOnScreen = true
+    private(set) var notifications = 0
+    private(set) var stops = 0
     private(set) var questions: [String] = []
     private(set) var answers: [String] = []
     private(set) var pocketMode: PocketModeController!
@@ -141,6 +152,14 @@ final class PocketRig {
             history: GatewayChat.History(
                 addQuestion: { [unowned self] in self.questions.append($0) },
                 addReply: { [unowned self] in self.answers.append($0) }
+            ),
+            surroundings: PocketSurroundings(
+                glasses: glasses.eraseToAnyPublisher(),
+                isOnScreen: { [unowned self] in self.isOnScreen },
+                cameOnScreen: cameOnScreen.eraseToAnyPublisher(),
+                postResumeNotification: { [unowned self] in self.notifications += 1 },
+                clearResumeNotification: { [unowned self] in self.notifications = 0 },
+                didStop: { [unowned self] in self.stops += 1 }
             )
         ))
     }

@@ -87,6 +87,17 @@
     <!-- Background Modes. OpenVision OC: no "processing", which no code uses (no BGTaskScheduler)
          and which App Store Connect refuses without BGTaskSchedulerPermittedIdentifiers
          (ITMS-90771). Pocket mode runs on the audio mode (decision 62). -->
+    <key>INAlternativeAppNames</key>
+    <array>
+        <dict>
+            <key>INAlternativeAppName</key>
+            <string>OpenVision</string>
+        </dict>
+        <dict>
+            <key>INAlternativeAppName</key>
+            <string>Open Vision</string>
+        </dict>
+    </array>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

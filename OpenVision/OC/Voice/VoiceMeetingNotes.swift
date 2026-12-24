@@ -4,7 +4,7 @@
 // microphone, so Pocket mode stops while notes run and starts again after. Meeting notes aren't part
 // of v1 (docs/fork/PLAN.md section 1): there is no spoken command and nothing is read out.
 
-import Foundation
+import UIKit
 
 @MainActor
 final class VoiceMeetingNotes: ObservableObject {
@@ -15,6 +15,8 @@ final class VoiceMeetingNotes: ObservableObject {
     private let notes = MeetingNotesController.shared
     private var isBusy = false
     private var resumesPocketMode = false
+    /// Pocket mode starts again once the summary is written.
+    private(set) var isResuming = false
 
     /// Takes over the Meetings tab's requests.
     func install() {
@@ -58,7 +60,7 @@ final class VoiceMeetingNotes: ObservableObject {
         } catch {
             OCLog.error(.voice, "Meeting notes didn't start: \(error: error)")
             problem = error.localizedDescription
-            resumePocketMode()
+            await resumePocketMode()
         }
     }
 
@@ -74,19 +76,40 @@ final class VoiceMeetingNotes: ObservableObject {
         case .saved, .nothingTranscribed, .cancelledDuringSetup:
             break
         }
-        resumePocketMode()
+        // The summary first: it can't be written while Pocket mode runs.
+        isResuming = resumesPocketMode
         switch outcome {
         case .saved(let meeting), .savedInMemoryOnly(let meeting):
             await notes.summarize(id: meeting.id)
         case .alreadyStopping, .nothingTranscribed, .cancelledDuringSetup:
             break
         }
+        await resumePocketMode()
     }
 
-    private func resumePocketMode() {
+    private func resumePocketMode() async {
+        defer { isResuming = false }
         guard resumesPocketMode else { return }
         resumesPocketMode = false
+        isResuming = true
+        if UIApplication.shared.applicationState != .active {
+            // iOS opens the microphone, and runs on-device models, only on screen.
+            ResumeNotification.post()
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+                break
+            }
+        }
+        await writeWaitingSummaries()
+        guard !notes.isActive else { return }
         PocketModeController.shared.start()
+    }
+
+    private func writeWaitingSummaries() async {
+        await notes.summarizeWaitingMeetings()
+        // The app coming on screen may have begun one already.
+        while notes.summarizingID != nil {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     /// The same choice as upstream's voice screen makes.
