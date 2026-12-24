@@ -12,7 +12,7 @@ extension PocketEnvironment {
         let audio = VoiceAudio.live(clock: clock, now: { launch.duration(to: clock.now) })
         return PocketEnvironment(
             gateway: .shared,
-            recognizer: OnDeviceRecognizer(),
+            recognizer: OnDeviceRecognizer.live(),
             audio: audio,
             speaker: SentenceSpeaker(output: audio, renderer: AppleSpeechRenderer()) {
                 let picked = SettingsManager.shared.settings.selectedVoiceIdentifier

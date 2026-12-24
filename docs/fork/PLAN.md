@@ -304,7 +304,7 @@ v3|<deviceId>|cli|cli|operator|operator.read,operator.write|<signedAtMs>|<token>
 
 **Sending a turn**
 
-- `chat.send` with `sessionKey` (default `agent:main:glasses`, configurable), `message`, and a fresh `idempotencyKey` per utterance. Reuse the same key when retrying after a lost acknowledgement, so a retry never runs the request twice.
+- `chat.send` with `sessionKey` (default `agent:main:glasses`, configurable), `message`, and a fresh `idempotencyKey` per utterance. Reuse the same key when retrying after a lost acknowledgement, so a retry never runs the request twice. Messages typed in Chat also carry a `workContext` with page "OpenVision Chat" and display "Markdown", except commands and stop words, which the gateway refuses with one (decision 116).
 - A photo goes in `attachments` as `{type: "image", mimeType: "image/jpeg", content: <base64>, width, height}`. Downscale to about 1600 px on the long edge and check it against `policy.attachments.maxImageBytes` (6 MB by default) before sending.
 - Voice turns can ask for `fastMode: "auto"` to cut latency. Test it on your models before making it the default.
 - If you start speaking while a run is still going, send with `queueMode: "interrupt"` so the new words steer the run instead of queueing.
@@ -362,8 +362,10 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 **Speech recognition**
 
-- Primary: SpeechAnalyzer with SpeechTranscriber (iOS 26), on-device, in `en-IN` if the phone supports it, else `en-US`. Upstream uses the same engine for meeting notes, so a downloaded model serves both. A setting, Automatic or Dictation, can put DictationTranscriber first (decision 102).
+- Primary: SpeechAnalyzer with SpeechTranscriber (iOS 26), on-device, in `en-IN` if the phone supports it, else `en-US`. Upstream uses the same engine for meeting notes, so a downloaded model serves both. A setting, Automatic or Dictation, can put DictationTranscriber first (decision 102); its third value, Older recognizer, is only for testing that one.
 - Fallbacks, in order: SpeechAnalyzer's DictationTranscriber when SpeechTranscriber isn't available on the device or locale (check isAvailable and supportedLocales), then the older recognizer with `requiresOnDeviceRecognition = true`, so audio never goes to Apple's servers. Fail closed: if none of them runs on-device, say so and don't listen.
+- When iOS calls a speech model missing, ask twice, log every answer and error, then try to start it anyway. While a fallback runs, try the better one again after 30 s, 2 min and 10 min, and change over only while Armed and quiet. Reserve only the locale that runs; at iOS's limit, release one that nothing uses, never Pocket mode's for a meeting (decision 113).
+- The older recognizer runs one task per phrase, and tasks overlap. Each result belongs to its task, and each utterance starts a new one (decision 114).
 - Prime recognition with the wake phrase and a short vocabulary list: MoonShot, LION, FRS5, OpenClaw, your project and people names. Apple documents priming only for DictationTranscriber and the older recognizer; SpeechTranscriber ignores the list. Each turn's timings in Diagnostics name the recognizer, so the two settings can be compared.
 
 **Wake phrase**
@@ -377,6 +379,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 - Use upstream's Silero voice-activity detector (FluidAudio) to detect when you stop talking, with a grace period of about 0.7 s of silence in all (decision 103). Expose it in settings, because the 8 kHz route changes the timing.
 - Barge-in: while a reply plays, the recognizer keeps running. The wake phrase, or speech that lasts longer than about 600 ms, stops playback, calls `chat.abort` and starts Capturing. With voice processing on it doesn't wait for the recognizer's words; with it off it does, because the speech could be the reply itself.
+- No first words are lost: in Follow-up every word after the reply counts, and an interruption also keeps the words heard up to 1 s before the voice detector noticed it, unless they were the reply's own (decision 115). An empty request is never sent.
 - Stop commands: a request that is only one of OpenClaw's stop words ("stop", "exit", "please stop" and others, ported from its code at `.openclaw-version`) is a command, not a question. It aborts the active run with `chat.abort` and sends nothing (decision 51).
 
 **Speaking the reply**
@@ -523,7 +526,7 @@ Fork upstream and keep the fork easy to rebase: new code goes in its own folders
 
 - Fork `rayl15/OpenVision` to your account as `openvision-oc` (public, see section 4). Keep a `upstream-main` branch that mirrors upstream; `main` is the fork.
 - Once a month, merge upstream into `main` on a branch, run CI and the device checklist, then merge.
-- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), `MainTabView.swift` (the Chat and Voice tabs only, decisions 85 and 101), `SpeechActivityDetector.swift` (its minimum silence only, decision 103), `MeetingTranscriber.swift` and `SessionRecorder.swift` (how they observe and let go of their audio engine only, decision 106), the wake phrase's wording in `OnboardingView.swift` and `MeetingsView.swift` (decision 101), and `ConversationListView.swift` (History's message text and preview only, decision 94). Anything else stays untouched.
+- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), `MainTabView.swift` (the Chat and Voice tabs only, decisions 85 and 101), `SpeechActivityDetector.swift` (its minimum silence only, decision 103), `MeetingTranscriber.swift` and `SessionRecorder.swift` (how they observe and let go of their audio engine, decision 106, and in the first how it reserves its language, decision 113), the wake phrase's wording in `OnboardingView.swift` and `MeetingsView.swift` (decision 101), and `ConversationListView.swift` (History's message text and preview only, decision 94). Anything else stays untouched.
 - Offer upstream a pull request with device-identity pairing and protocol v4 once it works on your device.
 
 **Layout of new code**
@@ -537,7 +540,9 @@ OpenVision/OC/                    all new app code for the fork
     GatewayChat.swift             the Chat tab's typed chat
   Voice/
     PocketModeController.swift    drives the state machine in section 7
-    OnDeviceRecognizer.swift      SpeechAnalyzer, with the older recognizer as fallback
+    OnDeviceRecognizer.swift      which recognizer runs, and going back to a better one
+    RecognizerSessions.swift      SpeechAnalyzer and the older recognizer
+    SpeechModels.swift            speech models: status, download, reservations
     VoiceAudio.swift              microphone, speech and earcons: when the engine restarts
     VoiceEngine.swift             the audio engine and session, on their own queue
     AudioNotifications.swift      audio notifications, observed without waiting

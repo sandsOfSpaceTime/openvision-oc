@@ -17,6 +17,7 @@ public struct ChatSendParams: Encodable, Sendable, Equatable {
     public var attachments: [ChatAttachment]?
     public var fastMode: ChatFastMode?
     public var queueMode: ChatQueueMode?
+    public var workContext: ChatWorkContext?
 
     public init(
         sessionKey: String,
@@ -24,7 +25,8 @@ public struct ChatSendParams: Encodable, Sendable, Equatable {
         idempotencyKey: String,
         attachments: [ChatAttachment]? = nil,
         fastMode: ChatFastMode? = nil,
-        queueMode: ChatQueueMode? = nil
+        queueMode: ChatQueueMode? = nil,
+        workContext: ChatWorkContext? = nil
     ) {
         self.sessionKey = sessionKey
         self.message = message
@@ -32,6 +34,25 @@ public struct ChatSendParams: Encodable, Sendable, Equatable {
         self.attachments = attachments
         self.fastMode = fastMode
         self.queueMode = queueMode
+        self.workContext = workContext
+    }
+}
+
+/// `workContext`: where a message was written. The gateway adds it to the message the model sees, and
+/// keeps showing only your text (docs/fork/DECISIONS.md 116; src/chat/work-context.ts).
+public struct ChatWorkContext: Encodable, Sendable, Equatable {
+    public let page: String
+    public let detail: [String: String]
+
+    /// The app's Chat, which shows Markdown.
+    public static let typedChat = ChatWorkContext(page: "OpenVision Chat", detail: ["display": "Markdown"])
+
+    /// The context for a message typed in Chat. Nil for a command: the gateway refuses a context on
+    /// messages that start with "/" or "!", and on stop words (chat-send-request.ts).
+    public static func forTyped(_ message: String) -> ChatWorkContext? {
+        let text = message.trimmingEdges()
+        guard !text.hasPrefix("/"), !text.hasPrefix("!"), !StopCommand.isStopCommand(text) else { return nil }
+        return typedChat
     }
 }
 

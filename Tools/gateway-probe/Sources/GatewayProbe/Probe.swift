@@ -47,6 +47,7 @@ enum Step: String, CaseIterable, Sendable {
     case finishedOffline = "finished-offline"
     case abort
     case stopWord = "stop-word"
+    case typed
     case longOffline = "long-offline"
     case messageTool = "message-tool"
     case messageToolOffline = "message-tool-offline"
@@ -60,7 +61,8 @@ enum Step: String, CaseIterable, Sendable {
         switch self {
         case .wrongToken, .chat, .abort:
             .seconds(60)
-        case .drop, .finishedOffline, .longOffline, .messageToolOffline, .messageToolLong, .preamble, .reset:
+        case .drop, .finishedOffline, .longOffline, .messageToolOffline, .messageToolLong, .preamble, .reset,
+             .typed:
             .seconds(90)
         case .pair, .revoke, .stopWord, .messageTool:
             .seconds(120)
@@ -74,7 +76,7 @@ enum Step: String, CaseIterable, Sendable {
     }
 
     var needsAnswer: Bool {
-        [.chat, .drop, .finishedOffline, .abort, .stopWord].contains(self)
+        [.chat, .drop, .finishedOffline, .abort, .stopWord, .typed].contains(self)
     }
 
     var needsTexts: Bool {
