@@ -155,6 +155,7 @@ final class PocketInterruptionTests: XCTestCase {
 
     func testALowBatteryWaitsForTheRequest() async throws {
         _ = try await rig.armed()
+        await rig.pass(.milliseconds(500))
         rig.hear("Hey Jarvis")
         XCTAssertEqual(pocketMode.state, .capturing)
         wear(true, battery: 10)
