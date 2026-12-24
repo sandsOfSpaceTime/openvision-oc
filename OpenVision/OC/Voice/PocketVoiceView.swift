@@ -95,9 +95,11 @@ struct PocketVoiceView: View {
     }
 
     private var button: some View {
-        Button {
-            if pocketMode.isRunning {
-                pocketMode.stop()
+        // What the button showed when it was tapped: a second tap on Start must not stop.
+        let isRunning = pocketMode.isRunning
+        return Button {
+            if isRunning {
+                pocketMode.stop(.button)
             } else {
                 pocketMode.start()
             }

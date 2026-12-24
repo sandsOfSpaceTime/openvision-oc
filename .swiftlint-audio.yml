@@ -1,0 +1,18 @@
+# OpenVision OC: one rule, over the fork's code and the two upstream files that run an audio engine
+# (docs/fork/DECISIONS.md 106). Kept apart from .swiftlint.yml, whose rules upstream's files don't meet.
+# ci.yml's lint job runs it.
+included:
+  - OpenVision/OC
+  - OpenVision/Services/Meetings/MeetingTranscriber.swift
+  - OpenVision/Services/Recording/SessionRecorder.swift
+
+only_rules:
+  - custom_rules
+
+custom_rules:
+  no_main_queue_observer:
+    name: "No observer on queue .main"
+    # addObserver(forName: ..., queue: .main), over any number of lines, up to the handler's brace.
+    regex: 'addObserver\s*\(\s*forName:[^{}]*?queue:\s*(OperationQueue\s*)?\.main\b'
+    message: "The poster waits for queue .main, and an audio engine that does deadlocks the app. Use AudioNotifications."
+    severity: error

@@ -387,9 +387,7 @@ final class MeetingTranscriber {
         try installTap()
         observeEngine()
         if interruptionObserver == nil {
-            interruptionObserver = NotificationCenter.default.addObserver(
-                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
-            ) { [weak self] note in
+            interruptionObserver = AudioNotifications.observe(AVAudioSession.interruptionNotification) { [weak self] note in
                 guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
                 // A call or Siri took the mic; take it back when they're done.
@@ -417,9 +415,7 @@ final class MeetingTranscriber {
     /// The notification is per engine object, so this is re-registered whenever the engine is rebuilt.
     private func observeEngine() {
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: audioEngine, queue: .main
-        ) { [weak self] _ in
+        configObserver = AudioNotifications.observe(.AVAudioEngineConfigurationChange, object: audioEngine) { [weak self] _ in
             Task { @MainActor in self?.rearm(attempt: 1) }
         }
     }
@@ -428,8 +424,7 @@ final class MeetingTranscriber {
     /// build a new one, wait for the route to settle, and retry a few times.
     private func rearm(attempt: Int) {
         guard isRunning else { return }
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
+        dropEngine()
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard let self, self.isRunning else { return }
@@ -446,9 +441,14 @@ final class MeetingTranscriber {
         }
     }
 
+    /// OpenVision OC: an engine is stopped and released off the main thread (decision 106).
+    private func dropEngine() {
+        AudioEngineQueue.retire(audioEngine)
+        audioEngine = AVAudioEngine()
+    }
+
     private func stopMic() {
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
+        dropEngine()
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         configObserver = nil
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }

@@ -86,17 +86,23 @@ final class PocketVoiceTests: XCTestCase {
 
     private final class FakeOutput: SpeechOutput {
         let speechFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)
-        private var waiting: [@MainActor () -> Void] = []
+        private var waiting: [@MainActor (PlayOutcome) -> Void] = []
 
-        func play(_ buffer: AVAudioPCMBuffer, whenPlayed: @escaping @MainActor () -> Void) -> Bool {
-            waiting.append(whenPlayed)
-            return true
+        func play(_ buffer: AVAudioPCMBuffer, whenDone: @escaping @MainActor (PlayOutcome) -> Void) {
+            waiting.append(whenDone)
         }
 
         func stopSpeech() { playAll() }
 
         func playNext() {
-            if !waiting.isEmpty { waiting.removeFirst()() }
+            if !waiting.isEmpty { waiting.removeFirst()(.played) }
+        }
+
+        /// The engine stopped under them.
+        func loseAll() {
+            let lost = waiting
+            waiting = []
+            lost.forEach { $0(.lost) }
         }
 
         func playAll() {
@@ -147,6 +153,31 @@ final class PocketVoiceTests: XCTestCase {
         renderer.deliver(nil)
         output.playAll()
         XCTAssertEqual(started, ["One.", "Two."])
+        XCTAssertTrue(speaker.isIdle)
+        XCTAssertEqual(idles, 1)
+    }
+
+    func testASentenceLostWithTheEngineIsSaidAgainButNotForEver() throws {
+        let output = FakeOutput()
+        let renderer = FakeRenderer()
+        let speaker = SentenceSpeaker(output: output, renderer: renderer) { nil }
+        var started: [String] = []
+        var idles = 0
+        speaker.onStart = { started.append($0) }
+        speaker.onIdle = { idles += 1 }
+        let sound = try XCTUnwrap(try XCTUnwrap(output.speechFormat).silent(0.2))
+        speaker.speak("One.")
+        for loss in 1...SentenceSpeaker.lossLimit {
+            renderer.deliver(sound)
+            renderer.deliver(nil)
+            output.loseAll()
+            XCTAssertFalse(speaker.isIdle, "lost isn't heard")
+            speaker.restart()
+            XCTAssertEqual(renderer.texts.count, loss + 1)
+        }
+        XCTAssertEqual(started, [])
+        output.loseAll()
+        speaker.restart()
         XCTAssertTrue(speaker.isIdle)
         XCTAssertEqual(idles, 1)
     }

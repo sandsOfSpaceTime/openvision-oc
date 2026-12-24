@@ -270,11 +270,46 @@ final class PocketModeControllerTests: XCTestCase {
 
     func testStopLetsEverythingGo() async throws {
         _ = try await rig.armed()
-        pocketMode.stop()
+        pocketMode.stop(.button)
         XCTAssertEqual(pocketMode.state, .off)
         XCTAssertFalse(rig.audio.isRunning)
         XCTAssertFalse(rig.recognizer.isRunning)
         XCTAssertFalse(rig.gateway.service.isVoiceSessionActive)
+    }
+
+    func testStartTappedTwiceStillStarts() async throws {
+        _ = try await rig.gateway.connected()
+        rig.audio.isSlow = true
+        pocketMode.start()
+        await rig.eventually("the engine starting") { rig.audio.isStarting }
+        pocketMode.start()
+        rig.audio.letStart()
+        await rig.eventually("armed") { pocketMode.state == .armed }
+        XCTAssertTrue(rig.audio.isRunning)
+    }
+
+    func testStopWhileTheEngineStartsWins() async throws {
+        _ = try await rig.gateway.connected()
+        rig.audio.isSlow = true
+        pocketMode.start()
+        await rig.eventually("the engine starting") { rig.audio.isStarting }
+        pocketMode.stop(.button)
+        XCTAssertFalse(pocketMode.isRunning)
+        rig.audio.letStart()
+        await rig.settle()
+        XCTAssertEqual(pocketMode.state, .off)
+        XCTAssertFalse(rig.audio.isRunning)
+        XCTAssertNil(pocketMode.problem)
+        XCTAssertFalse(rig.gateway.service.isVoiceSessionActive)
+    }
+
+    func testEveryStopSaysWhy() async throws {
+        _ = try await rig.armed()
+        rig.audio.events.failed()
+        XCTAssertEqual(pocketMode.state, .off)
+        XCTAssertEqual(rig.audio.played.last, .stopped)
+        OCLog.store.flush()
+        XCTAssertTrue(OCLog.store.logText().contains("Pocket mode stops: the microphone didn't come back"))
     }
 
     func testAMicrophoneThatStaysAwayIsNeverSilent() async throws {

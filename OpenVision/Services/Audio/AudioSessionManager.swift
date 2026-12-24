@@ -171,26 +171,6 @@ final class AudioSessionManager {
         print("[AudioSession] Configured for phone (built-in mic + loud speaker)")
     }
 
-    /// OpenVision OC: Pocket mode's session (OpenVision/OC/Voice/VoiceAudio.swift): `voiceChat`, with the
-    /// glasses as input when they're connected.
-    func configureForPocketMode() throws {
-        // configureForGlasses and configureForPhone also leave `currentMode` at voiceChat.
-        currentMode = .inactive
-        try configure(for: .voiceChat)
-        preferGlassesInput()
-    }
-
-    /// OpenVision OC: makes the glasses the input when iOS offers them: a hands-free microphone with
-    /// Meta's name first, else the first one.
-    func preferGlassesInput() {
-        let handsFree = (audioSession.availableInputs ?? []).filter { $0.portType == .bluetoothHFP }
-        let glasses = handsFree.first { port in
-            ["ray-ban", "meta", "oakley"].contains { port.portName.localizedCaseInsensitiveContains($0) }
-        }
-        guard let input = glasses ?? handsFree.first, audioSession.currentRoute.inputs.first?.uid != input.uid else { return }
-        try? audioSession.setPreferredInput(input)
-    }
-
     /// Find Bluetooth HFP input port
     private func findBluetoothHFPInput() -> AVAudioSessionPortDescription? {
         for input in audioSession.availableInputs ?? [] {

@@ -1,0 +1,327 @@
+// OpenVision OC - VoiceAudioTests.swift
+// Pocket mode's audio engine without a microphone (docs/fork/DECISIONS.md 106 and 107): an engine that
+// deadlocked build 6.4, notifications that must not restart it, route changes, and voice processing.
+
+import AVFoundation
+import OVCore
+import XCTest
+@testable import OpenVision
+
+/// Behaves like AVAudioEngine did in build 6.4's crash reports: it posts its configuration change from
+/// its own queue, waiting for every observer, and its end waits for that queue.
+private final class FakeEngine: VoiceEngineUnit, @unchecked Sendable {
+    final class Source: NSObject {}
+
+    let queue = DispatchQueue(label: "engine")
+    let source = Source()
+    let lab: EngineLab
+    let isVoiceProcessingOn: Bool
+
+    var notifier: AnyObject { source }
+    var isRunning: Bool { lab.isRunning(self) }
+    var hasCurrentFormat: Bool { true }
+    var summary: String { "a test engine" }
+
+    init(lab: EngineLab, voiceProcessing: Bool) {
+        self.lab = lab
+        isVoiceProcessingOn = voiceProcessing
+    }
+
+    deinit {
+        lab.ended(onMain: Thread.isMainThread)
+        queue.sync {}
+    }
+
+    /// Posts on the engine's queue, and waits there for the observers.
+    func postChange() {
+        let source = source
+        queue.async { NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: source) }
+    }
+
+    func startAgain() throws { try lab.startAgain(self) }
+    func play(_ buffer: AVAudioPCMBuffer, on player: VoicePlayer, whenDone: @escaping @Sendable (PlayOutcome) -> Void) {
+        whenDone(.played)
+    }
+    func stopSpeech() {}
+    func stop() { lab.stopped(self) }
+}
+
+/// Makes the fake engines and counts what is done to them, from any thread.
+private final class EngineLab: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running: ObjectIdentifier?
+    private weak var latest: FakeEngine?
+    private var state = Counts()
+
+    struct Counts {
+        var builds: [Bool] = []
+        var startsAgain = 0
+        var ends = 0
+        var endsOnMain = 0
+        var workOnMain = 0
+        var activations = 0
+        var deactivations = 0
+        var devices = AudioRestartPolicy.Devices(input: "phone", output: "speaker")
+        /// Starts with voice processing that fail.
+        var refusals = 0
+        var refusesAll = false
+        var postsChangeAtStart = false
+    }
+
+    var counts: Counts { lock.withLock { state } }
+    var engine: FakeEngine? { lock.withLock { latest } }
+
+    func set(_ change: (inout Counts) -> Void) { lock.withLock { change(&state) } }
+
+    func make(voiceProcessing: Bool) throws -> FakeEngine {
+        let engine = FakeEngine(lab: self, voiceProcessing: voiceProcessing)
+        try lock.withLock {
+            state.builds.append(voiceProcessing)
+            if Thread.isMainThread { state.workOnMain += 1 }
+            if state.refusesAll { throw VoiceAudioError.noMicrophone }
+            if voiceProcessing, state.refusals > 0 {
+                state.refusals -= 1
+                throw VoiceAudioError.noMicrophone
+            }
+            running = ObjectIdentifier(engine)
+            latest = engine
+        }
+        return engine
+    }
+
+    func isRunning(_ engine: FakeEngine) -> Bool { lock.withLock { running == ObjectIdentifier(engine) } }
+
+    func startAgain(_ engine: FakeEngine) throws {
+        lock.withLock {
+            state.startsAgain += 1
+            running = ObjectIdentifier(engine)
+        }
+    }
+
+    func stopped(_ engine: FakeEngine) {
+        lock.withLock {
+            if Thread.isMainThread { state.workOnMain += 1 }
+            if running == ObjectIdentifier(engine) { running = nil }
+        }
+    }
+
+    /// iOS stops it.
+    func kill() { lock.withLock { running = nil } }
+
+    func ended(onMain: Bool) {
+        lock.withLock {
+            state.ends += 1
+            if onMain { state.endsOnMain += 1 }
+        }
+    }
+}
+
+@MainActor
+final class VoiceAudioTests: XCTestCase {
+    private let clock = TestClock()
+    private var lab: EngineLab!
+    private var audio: VoiceAudio!
+    private var losses = 0
+    private var failures = 0
+    private var isQuiet = true
+
+    override func setUp() async throws {
+        let lab = EngineLab()
+        self.lab = lab
+        let clock = clock
+        let session = PocketAudioSession(
+            activate: { lab.set { $0.activations += 1 } }, deactivate: { lab.set { $0.deactivations += 1 } }, preferGlasses: {},
+            devices: { lab.counts.devices }, inputName: { lab.counts.devices.input ?? "" }
+        )
+        let host = VoiceEngineHost(
+            session: session,
+            make: { voiceProcessing, _ in
+                let engine = try lab.make(voiceProcessing: voiceProcessing)
+                if lab.counts.postsChangeAtStart { engine.postChange() }
+                return engine
+            },
+            queue: DispatchQueue(label: "test.engine-host"),
+            releaseDelay: 0.01
+        )
+        audio = VoiceAudio(host: host, clock: clock, now: { clock.now.offset }, detector: nil)
+        audio.events.playbackLost = { [weak self] in self?.losses += 1 }
+        audio.events.failed = { [weak self] in self?.failures += 1 }
+        audio.events.isQuiet = { [weak self] in self?.isQuiet ?? true }
+    }
+
+    override func tearDown() async throws {
+        audio.stop()
+        await audio.released()
+        audio = nil
+        lab = nil
+    }
+
+    /// Moves the clock in small steps. The engine's work is on a real queue, so it gets real time too.
+    private func pass(_ duration: Duration) async {
+        var left = duration
+        while left > .zero {
+            await breathe()
+            clock.advance(by: .milliseconds(100))
+            left -= .milliseconds(100)
+        }
+        await breathe()
+    }
+
+    private func breathe() async {
+        for _ in 0..<3 {
+            await audio.released()
+            for _ in 0..<5 { await Task.yield() }
+        }
+    }
+
+    private func changeRoute() {
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    private func start() async throws {
+        try await audio.start { _ in }
+    }
+
+    // MARK: The deadlock
+
+    func testReplacingAnEngineThatIsPostingNeverBlocksTheMainThread() async throws {
+        // Fails the test run instead of hanging it: a deadlocked main thread can't time out by itself.
+        let watchdog = DispatchWorkItem { fatalError("The main thread is deadlocked, as in build 6.4") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: watchdog)
+        defer { watchdog.cancel() }
+
+        lab.set { $0.postsChangeAtStart = true }
+        try await start()
+        for round in 0..<10 {
+            lab.engine?.postChange()
+            lab.set { $0.devices.input = "microphone \(round)" }
+            changeRoute()
+            await pass(.milliseconds(600))
+        }
+        XCTAssertGreaterThanOrEqual(lab.counts.builds.count, 10)
+        audio.stop()
+        await audio.released()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(lab.counts.ends, lab.counts.builds.count, "every engine was released")
+        XCTAssertEqual(lab.counts.endsOnMain, 0)
+        XCTAssertEqual(lab.counts.workOnMain, 0)
+    }
+
+    func testAnObserverNeverHoldsUpThePoster() {
+        let name = Notification.Name("openvision.test")
+        let heard = expectation(description: "heard on the main actor")
+        let token = AudioNotifications.observeOnMain(name) { heard.fulfill() }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let posted = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            NotificationCenter.default.post(name: name, object: nil)
+            posted.signal()
+        }
+        // The main thread is busy here, as it was in the crash.
+        XCTAssertEqual(posted.wait(timeout: .now() + 5), .success)
+        wait(for: [heard], timeout: 5)
+    }
+
+    // MARK: Restarts
+
+    func testConfigurationChangesAloneDoNotRestart() async throws {
+        lab.set { $0.postsChangeAtStart = true }
+        try await start()
+        for _ in 0..<10 {
+            lab.engine?.postChange()
+            changeRoute()
+            await pass(.seconds(1))
+        }
+        XCTAssertEqual(lab.counts.builds, [true])
+        XCTAssertEqual(lab.counts.startsAgain, 0)
+        XCTAssertEqual(losses, 0)
+    }
+
+    func testAStoppedEngineIsStartedAgain() async throws {
+        try await start()
+        await pass(.seconds(1))
+        lab.kill()
+        lab.engine?.postChange()
+        await pass(.seconds(1))
+        XCTAssertEqual(lab.counts.builds, [true])
+        XCTAssertEqual(lab.counts.startsAgain, 1)
+        XCTAssertEqual(losses, 1, "what was playing is said again")
+    }
+
+    func testAnotherMicrophoneBuildsTheEngineAgain() async throws {
+        try await start()
+        await pass(.seconds(1))
+        XCTAssertEqual(audio.inputName, "phone")
+        lab.set { $0.devices = .init(input: "glasses", output: "glasses") }
+        changeRoute()
+        await pass(.seconds(1))
+        XCTAssertEqual(lab.counts.builds, [true, true])
+        XCTAssertEqual(audio.inputName, "glasses")
+    }
+
+    func testARouteThatNeverSettlesIsLookedAtAfterThreeSeconds() async throws {
+        try await start()
+        await pass(.seconds(3))
+        lab.kill()
+        for _ in 0..<45 {
+            changeRoute()
+            await pass(.milliseconds(100))
+        }
+        XCTAssertEqual(lab.counts.startsAgain, 1)
+    }
+
+    func testAMicrophoneThatIsGoneEndsListeningAndSaysSo() async throws {
+        try await start()
+        await pass(.seconds(1))
+        lab.set {
+            $0.refusesAll = true
+            $0.devices.input = nil
+        }
+        changeRoute()
+        await pass(.seconds(8))
+        XCTAssertEqual(failures, 1)
+        XCTAssertLessThanOrEqual(lab.counts.builds.count, 1 + 2 * AudioRestartPolicy.limit)
+    }
+
+    func testStopDuringAStartWins() async throws {
+        let starting = Task { try await self.start() }
+        while lab.counts.activations == 0 { await Task.yield() }
+        audio.stop()
+        await breathe()
+        do {
+            try await starting.value
+            XCTFail("it was stopped")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertFalse(lab.engine?.isRunning ?? false)
+        XCTAssertGreaterThanOrEqual(lab.counts.deactivations, 1)
+    }
+
+    // MARK: Voice processing
+
+    func testAStartThatFailsInARouteChangeKeepsVoiceProcessing() async throws {
+        lab.set { $0.refusals = 2 }
+        let starting = Task { try await self.start() }
+        await pass(.seconds(2))
+        try await starting.value
+        XCTAssertEqual(lab.counts.builds, [true, true, true])
+        XCTAssertTrue(audio.isVoiceProcessingOn)
+    }
+
+    func testVoiceProcessingIsTriedAgainOnceItIsQuiet() async throws {
+        lab.set { $0.refusals = 4 }
+        isQuiet = false
+        let starting = Task { try await self.start() }
+        await pass(.seconds(3))
+        try await starting.value
+        XCTAssertFalse(audio.isVoiceProcessingOn)
+        let builds = lab.counts.builds.count
+        await pass(.seconds(8))
+        XCTAssertEqual(lab.counts.builds.count, builds, "not while someone speaks")
+        isQuiet = true
+        await pass(.seconds(2))
+        XCTAssertEqual(lab.counts.builds.count, builds + 1)
+        XCTAssertTrue(audio.isVoiceProcessingOn)
+    }
+}

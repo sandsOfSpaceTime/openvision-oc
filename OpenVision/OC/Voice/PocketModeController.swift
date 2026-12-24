@@ -125,7 +125,8 @@ final class PocketModeController: ObservableObject {
             playbackLost: { [weak self] in self?.environment.speaker.restart() },
             interruptionBegan: { [weak self] in self?.handle(.interruptionBegan) },
             interruptionEnded: { [weak self] in self?.handle(.interruptionEnded) },
-            failed: { [weak self] in self?.listeningFailed(VoiceAudioError.noMicrophone) }
+            failed: { [weak self] in self?.listeningFailed(VoiceAudioError.noMicrophone) },
+            isQuiet: { [weak self] in self.map { $0.state == .armed && !$0.isSpeechOn } ?? true }
         )
         environment.gateway.replies
             .sink { [weak self] in self?.receive($0) }
@@ -156,7 +157,19 @@ final class PocketModeController: ObservableObject {
         startTask = Task { await self.begin() }
     }
 
-    func stop() {
+    /// Why it stops: every way to Off has a line in the log.
+    enum StopReason: String {
+        case button = "the Stop button"
+        case meetingNotes = "meeting notes start"
+        case notPaired = "not paired any more"
+        case recognizer = "speech recognition ended"
+        case microphone = "the microphone didn't come back"
+        case forget = "everything is being deleted"
+    }
+
+    func stop(_ reason: StopReason) {
+        guard isRunning else { return }
+        OCLog.info(.voice, "Pocket mode stops: \(reason.rawValue, privacy: .public)")
         startTask?.cancel()
         startTask = nil
         if isStarting {
@@ -165,9 +178,14 @@ final class PocketModeController: ObservableObject {
         handle(.stop)
     }
 
+    /// Returns once the microphone is free for someone else.
+    func microphoneReleased() async {
+        await environment.audio.released()
+    }
+
     /// Before everything the app keeps is deleted.
     func forget() {
-        stop()
+        stop(.forget)
         turns = []
         stoppedTurns = []
         heardText = ""
@@ -200,7 +218,8 @@ final class PocketModeController: ObservableObject {
             )
             try Task.checkCancellation()
             recognizerName = recognizer.name
-            try environment.audio.start(feed: environment.recognizer.feed)
+            try await environment.audio.start(feed: environment.recognizer.feed)
+            try Task.checkCancellation()
         } catch {
             guard !Task.isCancelled else { return }
             OCLog.error(.voice, "Pocket mode didn't start: \(error: error)")
@@ -244,7 +263,7 @@ final class PocketModeController: ObservableObject {
     /// The recognizer or the microphone stopped and won't come back: never stay silently deaf.
     private func listeningFailed(_ error: any LocalizedError) {
         guard state != .off else { return }
-        stop()
+        stop(error is RecognizerError ? .recognizer : .microphone)
         problem = error.localizedDescription
         environment.audio.play(.stopped)
     }
@@ -257,7 +276,7 @@ final class PocketModeController: ObservableObject {
         case .failed, .disconnected:
             if machine.isConnected { handle(.connectionLost) }
             if !environment.gateway.isPaired {
-                stop()
+                stop(.notPaired)
                 needsPairing()
             }
         case .connecting, .reconnecting, .suspended:
@@ -313,12 +332,7 @@ final class PocketModeController: ObservableObject {
         case .pauseListening:
             environment.audio.pause()
         case .resumeListening:
-            do {
-                try environment.audio.resume()
-            } catch {
-                // After the rest of this event's actions.
-                Task { self.handle(.microphoneRefused) }
-            }
+            environment.audio.resume { [weak self] in self?.handle(.microphoneRefused) }
         case .stopListening:
             tearDown()
         case .play(let cue):

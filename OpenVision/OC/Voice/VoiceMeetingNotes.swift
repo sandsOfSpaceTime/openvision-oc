@@ -48,7 +48,8 @@ final class VoiceMeetingNotes: ObservableObject {
         problem = nil
         let pocketMode = PocketModeController.shared
         resumesPocketMode = pocketMode.isRunning
-        pocketMode.stop()
+        pocketMode.stop(.meetingNotes)
+        await pocketMode.microphoneReleased()
         useMeetingMicrophone()
         do {
             try await notes.start()

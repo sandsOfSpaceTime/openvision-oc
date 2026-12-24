@@ -93,6 +93,7 @@ enum DiagnosticsCounter: String {
     case photosCaptured = "Photos from the glasses"
     case streamErrors = "Stream errors"
     case audioRouteChanges = "Audio route changes"
+    case audioRestarts = "Audio engine restarts"
     case gatewayConnects = "OpenClaw connections"
     /// Connections made after one was lost.
     case gatewayReconnects = "OpenClaw reconnections"
