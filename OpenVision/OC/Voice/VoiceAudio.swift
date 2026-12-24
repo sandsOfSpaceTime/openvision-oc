@@ -15,6 +15,10 @@ protocol PocketAudio: AnyObject {
     var isVoiceProcessingOn: Bool { get }
     /// The microphone in use, by name: for the screen only.
     var inputName: String { get }
+    /// The microphone in use is a Bluetooth hands-free one: the glasses'.
+    var usesGlasses: Bool { get }
+    /// Drops what the microphone hears, and keeps it open.
+    var isMuted: Bool { get set }
     /// True once Silero is loaded and says when you speak.
     var detectsSpeech: Bool { get }
     var events: PocketAudioEvents { get set }
@@ -22,10 +26,13 @@ protocol PocketAudio: AnyObject {
     /// Returns once it listens. `feed` gets the microphone's first channel, off the main thread. Throws
     /// CancellationError when it was stopped meanwhile.
     func start(feed: @escaping @Sendable (AVAudioPCMBuffer) -> Void) async throws
-    func pause()
-    /// `whenRefused` runs if the microphone doesn't come back.
-    func resume(whenRefused: @escaping @MainActor () -> Void)
-    func stop()
+    /// Lets the microphone go and plays `cue`.
+    func pause(playing cue: Earcon?)
+    /// Tries for a few seconds. `whenDone` hears whether the microphone is back, unless listening was
+    /// paused or stopped meanwhile.
+    func resume(whenDone: @escaping @MainActor (_ isBack: Bool) -> Void)
+    /// Lets everything go, after `cue`.
+    func stop(playing cue: Earcon?)
     /// Returns once a stopped microphone is free for others.
     func released() async
     func play(_ earcon: Earcon)
@@ -35,6 +42,8 @@ struct PocketAudioEvents {
     var speechStarted: @MainActor () -> Void = {}
     var speechEnded: @MainActor () -> Void = {}
     var inputChanged: @MainActor () -> Void = {}
+    /// The glasses' Bluetooth went, and another microphone took over.
+    var glassesLost: @MainActor () -> Void = {}
     /// The engine was started again: what was playing is gone.
     var playbackLost: @MainActor () -> Void = {}
     var interruptionBegan: @MainActor () -> Void = {}
@@ -76,11 +85,15 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
         static let secondLook = Duration.seconds(2)
         /// How often to ask whether it's quiet enough to try voice processing again.
         static let quietPoll = Duration.seconds(1)
+        /// How long, and how often, it tries to get the microphone back after an interruption.
+        static let resumeLimit = Duration.seconds(5)
+        static let resumeAgain = Duration.seconds(1)
     }
 
     var events = PocketAudioEvents()
     private(set) var isVoiceProcessingOn = false
     private(set) var inputName = ""
+    private(set) var usesGlasses = false
     let speechFormat = VoiceAudio.playerFormat
 
     private nonisolated static let playerFormat = AVAudioFormat(
@@ -91,6 +104,7 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
     private let clock: any Clock<Duration>
     private let now: @MainActor () -> Duration
     private let detector: SpeechActivityDetector?
+    private let mute = Mute()
     private var policy = AudioRestartPolicy()
     private var feed: VoiceEngineHost.Feed?
     private var observers: [any NSObjectProtocol] = []
@@ -131,11 +145,33 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
 
     var detectsSpeech: Bool { detector?.isAvailable ?? false }
 
+    var isMuted: Bool {
+        get { mute.isOn }
+        set {
+            mute.isOn = newValue
+            detector?.reset()
+        }
+    }
+
+    /// Read on the audio thread.
+    private final class Mute: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+
+        var isOn: Bool {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
+
     // MARK: - Lifecycle
 
     func start(feed: @escaping @Sendable (AVAudioPCMBuffer) -> Void) async throws {
         let detector = detector
+        let mute = mute
+        mute.isOn = false
         self.feed = { buffer in
+            guard !mute.isOn else { return }
             detector?.feed(buffer)
             feed(buffer)
         }
@@ -146,7 +182,7 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
         do {
             try await bringUp(mine)
         } catch {
-            if epoch == mine { stop() }
+            if epoch == mine { stop(playing: nil) }
             throw error
         }
         Task { await self.startDetector() }
@@ -162,33 +198,43 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
         }
     }
 
-    func resume(whenRefused: @escaping @MainActor () -> Void) {
+    func resume(whenDone: @escaping @MainActor (_ isBack: Bool) -> Void) {
         let mine = begin()
         Task {
-            do {
-                try await bringUp(mine)
-            } catch {
-                // Paused or stopped meanwhile: nobody is waiting for this.
+            let limit = now() + Timing.resumeLimit
+            while true {
+                do {
+                    try await bringUp(mine)
+                    try check(mine)
+                    whenDone(true)
+                    return
+                } catch {
+                    // Paused or stopped meanwhile: nobody is waiting for this.
+                    guard epoch == mine else { return }
+                }
+                guard now() < limit else { break }
+                try? await clock.sleep(for: Timing.resumeAgain)
                 guard epoch == mine else { return }
-                pause()
-                whenRefused()
+                policy = AudioRestartPolicy()
             }
+            pause(playing: nil)
+            whenDone(false)
         }
     }
 
-    func pause() {
+    func pause(playing cue: Earcon?) {
         end()
-        host.stop(deactivatingSession: false)
+        host.stop(deactivatingSession: false, playing: cue)
     }
 
-    func stop() {
+    func stop(playing cue: Earcon?) {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
         observers = []
         feed = nil
         end()
-        host.stop(deactivatingSession: true)
+        host.stop(deactivatingSession: true, playing: cue)
         detector?.stop()
     }
 
@@ -395,12 +441,14 @@ extension VoiceAudio {
         }
         guard let status = await host.status() else { return }
         try check(mine)
+        let hadGlasses = usesGlasses
         show(status)
         let decision = policy.decide(status.reading, at: now())
         if decision != .keep {
             OCLog.count(.audioRestarts)
             let why = status.reading.isRunning ? "another device" : "the engine had stopped"
             try await restart(decision, why: why, mine)
+            if hadGlasses, !usesGlasses { events.glassesLost() }
         } else if isVoiceProcessingOn {
             policy.voiceProcessingHolds()
         }
@@ -457,6 +505,7 @@ extension VoiceAudio {
     }
 
     private func show(_ status: VoiceEngineHost.Status) {
+        usesGlasses = status.isHandsFree
         guard status.inputName != inputName else { return }
         inputName = status.inputName
         events.inputChanged()

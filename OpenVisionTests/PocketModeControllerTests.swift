@@ -309,7 +309,7 @@ final class PocketModeControllerTests: XCTestCase {
         XCTAssertEqual(pocketMode.state, .off)
         XCTAssertEqual(rig.audio.played.last, .stopped)
         OCLog.store.flush()
-        XCTAssertTrue(OCLog.store.logText().contains("Pocket mode stops: the microphone didn't come back"))
+        XCTAssertTrue(OCLog.store.logText().contains("Listening stopped: the microphone didn't come back"))
     }
 
     func testAMicrophoneThatStaysAwayIsNeverSilent() async throws {

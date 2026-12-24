@@ -358,7 +358,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 - Make the glasses the preferred input whenever they are connected, and show the active input on screen.
 - All engine and session work runs on one queue, off the main thread, and audio notifications are observed without making the poster wait: an engine waits for its observers, so an observer on the main queue can deadlock the app (decision 106).
 - A route notification alone never restarts the engine, because starting voice processing sets some off. Once the route has settled (0.3 s without a notification, 3 s at most), restart only if the input or output device changed or the engine stopped. After 3 quick restarts on a route, run without voice processing, and try it again at 5, 20 and 60 s while nobody is speaking (decision 107).
-- Pause listening when the glasses are taken off (the toolkit's worn state) and resume when they are back on.
+- Pause listening when the glasses are taken off (the toolkit's worn state) and resume when they are back on, if the glasses are the microphone. The microphone stays open meanwhile and what it hears is dropped; after 10 minutes Pocket mode stops (decision 111).
 
 **Speech recognition**
 
@@ -523,7 +523,7 @@ Fork upstream and keep the fork easy to rebase: new code goes in its own folders
 
 - Fork `rayl15/OpenVision` to your account as `openvision-oc` (public, see section 4). Keep a `upstream-main` branch that mirrors upstream; `main` is the fork.
 - Once a month, merge upstream into `main` on a branch, run CI and the device checklist, then merge.
-- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), `MainTabView.swift` (the Chat and Voice tabs only, decisions 85 and 101), `SpeechActivityDetector.swift` (its minimum silence only, decision 103), `MeetingTranscriber.swift` and `SessionRecorder.swift` (how they observe and let go of their audio engine only, decision 106), the wake phrase's wording in `OnboardingView.swift` and `MeetingsView.swift` (decision 101), and `ConversationListView.swift` (History's message text and preview only, decision 94). Anything else stays untouched.
+- Upstream files the fork may change: `OpenClawService.swift` (internals replaced), `VoiceCommandService.swift` (engine, locale, background), `GlassesManager.swift` (toolkit 1.1), `Info.plist`, `project.yml`, `AppSettings.swift`, the settings views, `SettingsSecrets.swift` and `OAuthTokenStore.swift` (their Keychain calls only, decision 82), `MainTabView.swift` (the Chat and Voice tabs only, decisions 85 and 101), `SpeechActivityDetector.swift` (its minimum silence only, decision 103), `MeetingTranscriber.swift` and `SessionRecorder.swift` (how they observe and let go of their audio engine only, decision 106), `MeetingNotesController.swift` (when a summary waits, decision 109), the wake phrase's wording in `OnboardingView.swift` and `MeetingsView.swift` (decision 101), and `ConversationListView.swift` (History's message text and preview only, decision 94). Anything else stays untouched.
 - Offer upstream a pull request with device-identity pairing and protocol v4 once it works on your device.
 
 **Layout of new code**
@@ -540,6 +540,7 @@ OpenVision/OC/                    all new app code for the fork
     OnDeviceRecognizer.swift      SpeechAnalyzer, with the older recognizer as fallback
     VoiceAudio.swift              microphone, speech and earcons: when the engine restarts
     VoiceEngine.swift             the audio engine and session, on their own queue
+    PocketSurroundings.swift      glasses, app on screen, "Tap to resume", background time
     SentenceSpeaker.swift         TTS queue
     PocketVoiceView.swift         the Voice tab, with its settings screen
   Glasses/

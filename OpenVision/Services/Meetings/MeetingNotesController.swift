@@ -71,11 +71,13 @@ final class MeetingNotesController: ObservableObject {
 
     /// Whether a summary would have to wait for the app to be opened.
     var summaryMustWaitForApp: Bool {
-        UIApplication.shared.applicationState != .active && MeetingSummarizer.needsForeground
+        // OpenVision OC: no on-device model while Pocket mode listens (decision 109).
+        (UIApplication.shared.applicationState != .active || PocketModeController.shared.isRunning)
+            && MeetingSummarizer.needsForeground
     }
 
-    private func summarizeWaitingMeetings() async {
-        guard UIApplication.shared.applicationState == .active else { return }
+    func summarizeWaitingMeetings() async {
+        guard UIApplication.shared.applicationState == .active, !summaryMustWaitForApp else { return }
         for meeting in store.meetings where meeting.summaryWaitingForApp == true && meeting.status == .needsSummary {
             NSLog("[Meeting] app opened — writing the summary that was waiting")
             await summarize(id: meeting.id)
@@ -200,7 +202,9 @@ final class MeetingNotesController: ObservableObject {
         if summaryMustWaitForApp {
             meeting.status = .needsSummary
             meeting.summaryWaitingForApp = true
-            meeting.summaryError = "Waiting for you to open the app: on-device AI can't run in the background."
+            meeting.summaryError = PocketModeController.shared.isRunning
+                ? "Waiting for Pocket mode to stop."
+                : "Waiting for you to open the app: on-device AI can't run in the background."
             store.save(meeting)
             NSLog("[Meeting] summary waits for the app to be opened")
             return meeting

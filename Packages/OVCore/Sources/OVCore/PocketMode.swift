@@ -16,15 +16,24 @@ public struct PocketMode: Sendable, Equatable {
         public var giveUpAfter: Duration
         /// How long Follow-up takes a question without the wake phrase.
         public var followUpWindow: Duration
+        /// After an interruption this long, a notification offers to resume: iOS may suspend the app during
+        /// a call, and doesn't always say that it ended.
+        public var longInterruptionAfter: Duration
+        /// With the glasses off this long, listening stops: a forgotten pause must not keep the microphone.
+        public var glassesOffLimit: Duration
 
         public init(
             stillWorkingAfter: Duration = .seconds(30),
             giveUpAfter: Duration = .seconds(120),
-            followUpWindow: Duration = .seconds(6)
+            followUpWindow: Duration = .seconds(6),
+            longInterruptionAfter: Duration = .seconds(20),
+            glassesOffLimit: Duration = .seconds(600)
         ) {
             self.stillWorkingAfter = stillWorkingAfter
             self.giveUpAfter = giveUpAfter
             self.followUpWindow = followUpWindow
+            self.longInterruptionAfter = longInterruptionAfter
+            self.glassesOffLimit = glassesOffLimit
         }
     }
 
@@ -63,6 +72,8 @@ public struct PocketMode: Sendable, Equatable {
         case stillWorking
         case giveUp
         case followUp
+        case longInterruption
+        case glassesOff
     }
 
     public enum Cue: Sendable, Equatable, CaseIterable {
@@ -71,9 +82,9 @@ public struct PocketMode: Sendable, Equatable {
         case sent
         case stillWorking
         case error
-        /// Listening stopped and needs a tap.
+        /// Nothing is listening any more.
         case stopped
-        /// Spoken: "listening again", after an interruption.
+        /// Spoken: "listening again", after an interruption or a lost microphone.
         case listeningAgain
     }
 
@@ -100,9 +111,14 @@ public struct PocketMode: Sendable, Equatable {
         /// Speech of more than about 600 ms while a reply plays.
         case bargeIn
         case interruptionBegan
+        /// It ended, or the app is back on screen: try the microphone.
         case interruptionEnded
-        /// iOS wouldn't restart the microphone after an interruption.
+        /// The microphone runs again after an interruption.
+        case microphoneReturned
+        /// iOS wouldn't start the microphone again.
         case microphoneRefused
+        /// The glasses' Bluetooth went, and another microphone took over.
+        case microphoneMoved
         case glassesOff
         case glassesOn
         case connectionLost
@@ -112,9 +128,16 @@ public struct PocketMode: Sendable, Equatable {
 
     public enum Action: Sendable, Equatable {
         case startListening
+        /// Lets the microphone go, with the stopped cue. The session stays set up.
         case pauseListening
+        /// Answered with `microphoneReturned` or `microphoneRefused`.
         case resumeListening
+        /// Lets everything go, with the stopped cue.
         case stopListening
+        /// Keeps the microphone open and drops what it hears: with it closed, iOS would suspend a locked
+        /// phone's app, which then couldn't notice the glasses going back on.
+        case muteListening
+        case unmuteListening
         case play(Cue)
         /// `chat.send`; `interruptRun` asks for queueMode `interrupt`, because an earlier run is
         /// still going (docs/fork/PLAN.md section 6).
@@ -152,13 +175,13 @@ public struct PocketMode: Sendable, Equatable {
     /// Applies `event` and returns the actions to take, in order.
     public mutating func handle(_ event: Event) -> [Action] {
         switch event {
-        case .start, .stop, .microphoneRefused:
+        case .start, .stop, .microphoneRefused, .microphoneMoved:
             lifecycle(event)
         case .wake, .speechStarted, .speechEnded, .stopCommand, .bargeIn:
             listening(event)
         case .firstSentence, .replyEnded, .replyFailed, .timeout:
             reply(event)
-        case .interruptionBegan, .interruptionEnded, .glassesOff, .glassesOn:
+        case .interruptionBegan, .interruptionEnded, .microphoneReturned, .glassesOff, .glassesOn:
             pausing(event)
         case .connectionLost, .connectionRestored:
             connection(event)
@@ -170,6 +193,8 @@ public struct PocketMode: Sendable, Equatable {
         case .stillWorking: .startTimer(.stillWorking, settings.stillWorkingAfter)
         case .giveUp: .startTimer(.giveUp, settings.giveUpAfter)
         case .followUp: .startTimer(.followUp, settings.followUpWindow)
+        case .longInterruption: .startTimer(.longInterruption, settings.longInterruptionAfter)
+        case .glassesOff: .startTimer(.glassesOff, settings.glassesOffLimit)
         }
     }
 
@@ -186,12 +211,16 @@ extension PocketMode {
         switch (event, state) {
         case (.start, .off):
             return move(to: .armed, [.startListening, .play(.armed)])
-        case (.stop, .off), (.start, _):
+        case (.stop, .off), (.start, _), (.microphoneRefused, .off):
             return []
         case (.stop, _):
             return move(to: .off, [.cancelTimers, .stopPlayback, .stopListening])
-        case (.microphoneRefused, .armed), (.microphoneRefused, .paused):
-            return move(to: .off, [.stopListening, .play(.stopped), .postResumeNotification, .logMicrophoneRefused])
+        case (.microphoneRefused, _):
+            return move(to: .off, [
+                .cancelTimers, .stopPlayback, .stopListening, .postResumeNotification, .logMicrophoneRefused
+            ])
+        case (.microphoneMoved, .armed):
+            return [.play(.listeningAgain)]
         default:
             return []
         }
@@ -247,6 +276,8 @@ extension PocketMode {
         case .interruptionBegan:
             pause(.interruption)
         case .interruptionEnded:
+            isPaused(by: .interruption) ? [.resumeListening] : []
+        case .microphoneReturned:
             resume(.interruption, cue: .listeningAgain)
         case .glassesOff:
             pause(.glassesOff)
@@ -329,28 +360,48 @@ extension PocketMode {
             return move(to: .armed, [.cancelTimers, .play(.error)])
         case (.followUp, .followUp):
             return move(to: .armed, [])
+        case (_, .longInterruption) where isPaused(by: .interruption):
+            return [.postResumeNotification]
+        case (_, .glassesOff) where isPaused(by: .glassesOff):
+            return move(to: .off, [.cancelTimers, .stopPlayback, .stopListening, .postResumeNotification])
         default:
             return []
         }
     }
 
+    private func isPaused(by reason: PauseReasons) -> Bool {
+        guard case let .paused(reasons) = state else { return false }
+        return reasons.contains(reason)
+    }
+
     private mutating func pause(_ reason: PauseReasons) -> [Action] {
+        let isInterruption = reason == .interruption
         switch state {
         case .off:
             return []
         case let .paused(reasons):
-            return move(to: .paused(reasons.union(reason)), [])
+            // An interruption that starts again ends an attempt to resume.
+            guard isInterruption || !reasons.contains(reason) else { return [] }
+            return move(to: .paused(reasons.union(reason)), [
+                isInterruption ? .pauseListening : .muteListening,
+                startTimer(isInterruption ? .longInterruption : .glassesOff)
+            ])
         case .armed, .capturing, .thinking, .speaking, .followUp:
-            return move(to: .paused(reason), [.cancelTimers, .stopPlayback, .pauseListening])
+            let quiet: [Action] = isInterruption ? [.pauseListening] : [.play(.stopped), .muteListening]
+            return move(
+                to: .paused(reason),
+                [.cancelTimers, .stopPlayback] + quiet + [startTimer(isInterruption ? .longInterruption : .glassesOff)]
+            )
         }
     }
 
     private mutating func resume(_ reason: PauseReasons, cue: Cue) -> [Action] {
         guard case let .paused(reasons) = state, reasons.contains(reason) else { return [] }
+        let hearing: [Action] = reason == .glassesOff ? [.unmuteListening] : []
         let remaining = reasons.subtracting(reason)
         guard remaining.isEmpty else {
-            return move(to: .paused(remaining), [])
+            return move(to: .paused(remaining), hearing)
         }
-        return move(to: .armed, [.resumeListening, .play(cue)])
+        return move(to: .armed, [.cancelTimers] + hearing + [.play(cue)])
     }
 }

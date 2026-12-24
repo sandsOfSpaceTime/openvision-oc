@@ -46,6 +46,8 @@ struct PocketAudioSession: Sendable {
     var devices: @Sendable () -> AudioRestartPolicy.Devices
     /// The microphone's name, for the screen only.
     var inputName: @Sendable () -> String
+    /// The input is a Bluetooth hands-free microphone: the glasses'.
+    var isHandsFree: @Sendable () -> Bool = { false }
 }
 
 final class VoiceEngineHost: @unchecked Sendable {
@@ -60,6 +62,7 @@ final class VoiceEngineHost: @unchecked Sendable {
     struct Status: Sendable {
         let reading: AudioRestartPolicy.Reading
         let inputName: String
+        let isHandsFree: Bool
     }
 
     private let queue: DispatchQueue
@@ -71,6 +74,10 @@ final class VoiceEngineHost: @unchecked Sendable {
     private var observer: (any NSObjectProtocol)?
     /// Plays an earcon while the engine is off.
     private var standalonePlayer: AVAudioPlayer?
+    /// The session is about to be let go, once the stopped cue was heard.
+    private var isClosing = false
+    private var closings = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         session: PocketAudioSession,
@@ -93,7 +100,10 @@ final class VoiceEngineHost: @unchecked Sendable {
     // MARK: - Engine
 
     func activateSession() async throws {
-        try await run { try self.session.activate() }
+        try await run {
+            self.closed()
+            try self.session.activate()
+        }
     }
 
     /// Replaces the engine. `onChange` runs on the engine's own queue when its configuration changes.
@@ -130,22 +140,57 @@ final class VoiceEngineHost: @unchecked Sendable {
                     isRunning: self.unit?.isRunning ?? false,
                     canStartAgain: self.unit?.hasCurrentFormat ?? false
                 ),
-                inputName: self.session.inputName()
+                inputName: self.session.inputName(),
+                isHandsFree: self.session.isHandsFree()
             )
         }
     }
 
-    /// After everything asked for before it.
-    func stop(deactivatingSession: Bool) {
+    /// After everything asked for before it. The microphone goes at once; `cue` plays without it, before
+    /// the session goes too.
+    func stop(deactivatingSession: Bool, playing cue: Earcon? = nil) {
         queue.async {
             self.dropEngine()
-            if deactivatingSession { self.session.deactivate() }
+            let seconds = cue.map { self.playAlone($0) } ?? 0
+            guard deactivatingSession else { return }
+            self.closings += 1
+            self.isClosing = true
+            let mine = self.closings
+            guard seconds > 0 else {
+                self.close(mine)
+                return
+            }
+            self.queue.asyncAfter(deadline: .now() + seconds + Self.outputDelay) { self.close(mine) }
         }
     }
 
-    /// Returns once everything asked for before it is done.
+    /// How much later than it was played a sound can be heard, over Bluetooth.
+    private static let outputDelay = 0.3
+
+    private func close(_ closing: Int) {
+        // Listening began again meanwhile, or stopped once more.
+        guard isClosing, closing == closings else { return }
+        session.deactivate()
+        closed()
+    }
+
+    private func closed() {
+        isClosing = false
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+
+    /// Returns once everything asked for before it is done, and the session was let go.
     func finished() async {
-        try? await run {}
+        await withCheckedContinuation { continuation in
+            queue.async {
+                if self.isClosing {
+                    self.waiters.append(continuation)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
     }
 
     private func dropEngine() {
@@ -183,13 +228,19 @@ final class VoiceEngineHost: @unchecked Sendable {
                 unit.play(buffer, on: .cues, whenDone: { _ in })
                 return
             }
-            do {
-                let player = try AVAudioPlayer(data: earcon.wav())
-                self.standalonePlayer = player
-                player.play()
-            } catch {
-                OCLog.error(.audio, "Couldn't play a sound: \(error: error)")
-            }
+            _ = self.playAlone(earcon)
+        }
+    }
+
+    /// Without the engine. Returns how long it takes, or 0 when iOS doesn't play it.
+    private func playAlone(_ earcon: Earcon) -> Double {
+        do {
+            let player = try AVAudioPlayer(data: earcon.wav())
+            standalonePlayer = player
+            return player.play() ? player.duration : 0
+        } catch {
+            OCLog.error(.audio, "Couldn't play a sound: \(error: error)")
+            return 0
         }
     }
 }
@@ -351,7 +402,8 @@ extension PocketAudioSession {
             let route = AVAudioSession.sharedInstance().currentRoute
             return .init(input: route.inputs.first?.uid, output: route.outputs.first?.uid)
         },
-        inputName: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "No microphone" }
+        inputName: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "No microphone" },
+        isHandsFree: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType == .bluetoothHFP }
     )
 
     /// A hands-free microphone with Meta's name first, else the first one.

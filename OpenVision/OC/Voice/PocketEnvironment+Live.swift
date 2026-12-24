@@ -7,6 +7,9 @@ import Speech
 
 extension PocketEnvironment {
     static func live() -> PocketEnvironment {
+        #if DEBUG
+        if let silent = silentForUITests() { return silent }
+        #endif
         let clock = ContinuousClock()
         let launch = clock.now
         let audio = VoiceAudio.live(clock: clock, now: { launch.duration(to: clock.now) })
@@ -28,7 +31,8 @@ extension PocketEnvironment {
             history: GatewayChat.History(
                 addQuestion: { ConversationManager.shared.addUserMessage($0) },
                 addReply: { ConversationManager.shared.addAssistantMessage($0) }
-            )
+            ),
+            surroundings: .live()
         )
     }
 
