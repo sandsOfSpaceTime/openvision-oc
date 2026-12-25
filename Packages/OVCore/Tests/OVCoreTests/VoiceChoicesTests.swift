@@ -29,6 +29,7 @@ struct VoiceChoicesTests {
 
     @Test func aPhoneThatRecognisesNothingOnTheDeviceHasNoCandidate() {
         #expect(names(.automatic, [:]).isEmpty)
+        #expect(names(.older, [.speechTranscriber: ["en_IN"], .speechRecognizer: ["en-IN"]]) == ["SFSpeechRecognizer en-IN"])
         #expect(names(.automatic, [.speechTranscriber: ["de_DE"], .speechRecognizer: []]).isEmpty)
     }
 
@@ -79,5 +80,25 @@ struct VoiceChoicesTests {
             log.add(turn("SpeechTranscriber en-IN", 1))
         }
         #expect(log.turns.count == TurnTimingLog.limit)
+    }
+}
+
+struct SpeechReservationTests {
+    private func victim(_ reserved: [String], for wanted: String, pocketMode: String? = nil, inUse: [String] = []) -> String? {
+        SpeechReservations.victim(reserved: reserved, wanted: wanted, pocketMode: pocketMode, inUse: inUse)
+    }
+
+    @Test func pocketModeTakesTheMeetingsPlaceAndNotTheOtherWayRound() {
+        #expect(victim(["de_DE", "hi_IN"], for: "en_IN", pocketMode: "en_IN") == "de_DE")
+        #expect(victim(["en_IN", "hi_IN"], for: "de_DE", pocketMode: "en-IN") == "hi_IN")
+        #expect(victim(["en_IN"], for: "de_DE", pocketMode: "en_IN") == nil)
+        #expect(victim(["en_IN", "en_US"], for: "de_DE") == nil, "it hasn't run yet, and could use either")
+        #expect(victim(["en_US", "en_IN"], for: "de_DE", pocketMode: "en_IN") == "en_US", "it runs in the other")
+    }
+
+    @Test func aLanguageInUseIsKept() {
+        #expect(victim(["de_DE", "hi_IN"], for: "en_IN", pocketMode: "en_IN", inUse: ["de-DE"]) == "hi_IN")
+        #expect(victim(["de_DE"], for: "en_IN", pocketMode: "en_IN", inUse: ["de_DE"]) == nil)
+        #expect(SpeechReservations.contains("en-IN", in: ["de_DE", "en_IN@rg=inzzzz"]))
     }
 }

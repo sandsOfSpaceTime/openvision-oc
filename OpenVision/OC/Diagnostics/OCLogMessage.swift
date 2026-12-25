@@ -66,11 +66,13 @@ struct OCLogMessage: ExpressibleByStringInterpolation {
             appendPublic(value ? "yes" : "no")
         }
 
-        /// An error as its type and code, which are public, then its text, which is private: an
+        /// An error as its type (or domain) and code, which are public, then its text, which is private: an
         /// error's text can carry a URL, a device id or what the user said.
         mutating func appendInterpolation(error: any Error) {
             let nsError = error as NSError
-            appendPublic("\(type(of: error)) \(nsError.code)")
+            // An error straight from Objective-C has no type of its own, only a domain.
+            let name = type(of: error) == NSError.self ? nsError.domain : "\(type(of: error))"
+            appendPublic("\(name) \(nsError.code)")
             appendLiteral(" (")
             appendInterpolation(error.localizedDescription, privacy: .private)
             appendLiteral(")")

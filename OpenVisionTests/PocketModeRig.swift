@@ -12,7 +12,12 @@ final class FakeRecognizer: PocketRecognizer {
     var onPiece: (@MainActor (UtteranceTranscript.Piece) -> Void)?
     var onFailure: (@MainActor () -> Void)?
     var feed: @Sendable (AVAudioPCMBuffer) -> Void { { _ in } }
-    var position: Duration { now() }
+    var onChange: (@MainActor (RecognizerPlan.Candidate) -> Void)?
+    var isQuiet: @MainActor () -> Bool = { false }
+    /// SFSpeechRecognizer's way: a new task for each utterance, whose text can start over.
+    var hasTasks = false
+    private(set) var task = 0
+    private(set) var unheard = 0
 
     var now: @MainActor () -> Duration = { .zero }
     var error: (any Error)?
@@ -29,7 +34,15 @@ final class FakeRecognizer: PocketRecognizer {
         return .init(engine: preference == .dictation ? .dictationTranscriber : .speechTranscriber, locale: "en_IN")
     }
 
-    func finalize() { finalizations += 1 }
+    func finalize() {
+        finalizations += 1
+        if hasTasks { task += 1 }
+    }
+    func startUtterance() -> UtteranceStart {
+        if hasTasks { task += 1 }
+        return UtteranceStart(position: now(), task: hasTasks ? task : nil)
+    }
+    func speechWentUnheard() { unheard += 1 }
     func stop() { isRunning = false }
 }
 

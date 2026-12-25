@@ -29,6 +29,7 @@ struct PocketVoiceSettingsView: View {
                 Picker("Recognizer", selection: voice.recognizer) {
                     Text("Automatic").tag(RecognizerPlan.Preference.automatic)
                     Text("Dictation").tag(RecognizerPlan.Preference.dictation)
+                    Text("Older recognizer").tag(RecognizerPlan.Preference.older)
                 }
                 .accessibilityIdentifier("voice.recognizer")
                 TextField("Words to listen for", text: voice.vocabulary, axis: .vertical)
@@ -38,6 +39,7 @@ struct PocketVoiceSettingsView: View {
             } footer: {
                 Text("Always on this phone. Automatic uses Apple's newest recognizer, which ignores the list of words. "
                      + "Dictation listens for them and for the wake phrase. Separate the words with commas. "
+                     + "Older recognizer is only for testing the one that stands in when the newer ones don't start. "
                      + "Diagnostics shows which one ran and how fast it was.")
             }
 

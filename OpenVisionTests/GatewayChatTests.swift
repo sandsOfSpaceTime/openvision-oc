@@ -42,6 +42,8 @@ final class GatewayChatTests: XCTestCase {
         let sending = chat.send("  What's on today? ")
         let request = try await socket.nextRequest()
         XCTAssertEqual(request.params["message"]?.string, "What's on today?", "typed, so without the voice tag")
+        XCTAssertEqual(request.params["workContext"]?["page"]?.string, "OpenVision Chat")
+        XCTAssertEqual(request.params["workContext"]?["detail"]?["display"]?.string, "Markdown")
         rig.accept(request, on: socket)
         await sending?.value
         let runId = try XCTUnwrap(request.params["idempotencyKey"]?.string)
@@ -56,6 +58,14 @@ final class GatewayChatTests: XCTestCase {
         XCTAssertFalse(chat.transcript.isWaitingForReply)
         XCTAssertEqual(questions, ["What's on today?"])
         XCTAssertEqual(answers, ["You have two meetings."])
+    }
+
+    func testACommandHasNoWorkContext() async throws {
+        let socket = try await rig.connected()
+        chat.send("/status")
+        let request = try await socket.nextRequest()
+        XCTAssertEqual(request.params["message"]?.string, "/status")
+        XCTAssertNil(request.params["workContext"], "the gateway would refuse it")
     }
 
     func testStoppingAReply() async throws {

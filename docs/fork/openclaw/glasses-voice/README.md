@@ -5,8 +5,12 @@ that sound right read aloud. Checked against OpenClaw's docs and source at `v202
 (`.openclaw-version`).
 
 Chat and voice share that session. The app starts every spoken request with `[voice]` and never shows
-the tag; OpenClaw's own web interface does. The rules apply only to messages with the tag, so what you
-type in the Chat tab still gets normal, formatted answers.
+the tag; OpenClaw's own web interface does. The rules apply only to messages with the tag.
+
+What you type in the Chat tab goes with a work context instead: page "OpenVision Chat", display
+"Markdown". OpenClaw adds it to the message the model sees, and shows only your text. The block tells the
+agent to answer those messages in its usual formatted style (decision 116). If you pasted an earlier
+version of the block, replace it with this one.
 
 The rules are a block in the main agent's `AGENTS.md`, not a skill: `AGENTS.md` is in the prompt of
 every turn, while a skill costs a tool call to read (decision 105).

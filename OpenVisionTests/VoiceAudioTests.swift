@@ -298,6 +298,20 @@ final class VoiceAudioTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(lab.counts.deactivations, 1)
     }
 
+    /// Stop at every moment of a start: the engine's start must never overtake it.
+    func testTheMicrophoneIsNeverLeftOnAfterStop() async throws {
+        for round in 0..<100 {
+            let before = lab.counts.activations
+            let starting = Task { try await self.start() }
+            while lab.counts.activations == before { await Task.yield() }
+            for _ in 0..<(round % 5) { await Task.yield() }
+            audio.stop()
+            _ = await starting.result
+            await breathe()
+            XCTAssertFalse(lab.engine?.isRunning ?? false, "round \(round)")
+        }
+    }
+
     // MARK: Voice processing
 
     func testAStartThatFailsInARouteChangeKeepsVoiceProcessing() async throws {

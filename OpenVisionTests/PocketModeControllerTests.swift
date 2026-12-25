@@ -70,6 +70,7 @@ final class PocketModeControllerTests: XCTestCase {
         await rig.say("And tomorrow?")
         let next = try await socket.nextRequest()
         XCTAssertEqual(next.params["message"]?.string, "[voice] And tomorrow?")
+        XCTAssertNil(next.params["workContext"], "only typed messages have one")
 
         let turn = try XCTUnwrap(pocketMode.timings.turns.first)
         XCTAssertEqual(turn.recognizer, "SpeechTranscriber en-IN")
@@ -332,6 +333,153 @@ final class PocketModeControllerTests: XCTestCase {
         XCTAssertEqual(rig.questions, [])
     }
 
+    // MARK: SFSpeechRecognizer's tasks (decision 114)
+
+    /// One phrase of `task`, from `start` to now.
+    private func hear(_ text: String, task: Int, from start: Duration, final: Bool = false) {
+        rig.recognizer.onPiece?(.init(
+            text: text, start: start, end: rig.now, isFinal: final, task: task, canStartOver: true
+        ))
+    }
+
+    func testFiveWakesInARowWithTasksThatOverlap() async throws {
+        rig.recognizer.hasTasks = true
+        let socket = try await rig.armed()
+        for turn in 1...5 {
+            await rig.pass(.seconds(3))
+            let first = rig.recognizer.task
+            let start = rig.now
+            rig.audio.events.speechStarted()
+            await rig.pass(.milliseconds(500))
+            hear("Hey Jarvis", task: first, from: start)
+            XCTAssertEqual(pocketMode.wakes, turn)
+            await rig.pass(.milliseconds(500))
+            hear("Hey Jarvis what time is it", task: first, from: start)
+            rig.audio.events.speechEnded()
+            XCTAssertEqual(rig.recognizer.task, first + 1, "handed over")
+            await rig.pass(.milliseconds(1_200))
+            let request = try await socket.nextRequest()
+            XCTAssertEqual(request.params["message"]?.string, "[voice] what time is it", "turn \(turn)")
+            rig.gateway.accept(request, on: socket)
+            // The old task's final comes after the request was sent.
+            hear("Hey Jarvis, what time is it?", task: first, from: start, final: true)
+            let run = request.params["idempotencyKey"]?.string ?? ""
+            final("It's nine.", run: run, seq: turn, on: socket)
+            await rig.eventually("the reply") { pocketMode.state == .speaking }
+            rig.speaker.finishAll()
+            await rig.eventually("follow-up") { pocketMode.state == .followUp }
+            await rig.pass(.milliseconds(6_100))
+            XCTAssertEqual(pocketMode.state, .armed)
+        }
+    }
+
+    func testARequestIsNeverSentEmpty() async throws {
+        _ = try await rig.armed()
+        await rig.pass(.milliseconds(500))
+        rig.audio.events.speechStarted()
+        rig.hear("Hey Jarvis what")
+        await rig.pass(.milliseconds(500))
+        // The recognizer takes the word back.
+        rig.hear("Hey Jarvis")
+        rig.audio.events.speechEnded()
+        await rig.pass(.seconds(5))
+        XCTAssertEqual(pocketMode.state, .capturing, "it waits for words")
+        await rig.pass(.seconds(2))
+        XCTAssertEqual(pocketMode.state, .armed)
+        XCTAssertEqual(rig.questions, [])
+    }
+
+    func testARecognizerThatHearsNothingIsReported() async throws {
+        _ = try await rig.armed()
+        for _ in 0..<4 {
+            rig.audio.events.speechStarted()
+            await rig.pass(.milliseconds(300))
+            rig.audio.events.speechEnded()
+        }
+        XCTAssertEqual(rig.recognizer.unheard, 1)
+    }
+
+    func testAnotherRecognizerTakesOverOnlyWhenArmedAndQuiet() async throws {
+        _ = try await rig.armed()
+        XCTAssertTrue(rig.recognizer.isQuiet())
+        rig.audio.events.speechStarted()
+        XCTAssertFalse(rig.recognizer.isQuiet())
+        rig.audio.events.speechEnded()
+        await rig.pass(.milliseconds(500))
+        rig.hear("Hey Jarvis")
+        XCTAssertFalse(rig.recognizer.isQuiet(), "capturing")
+        rig.recognizer.onChange?(.init(engine: .dictationTranscriber, locale: "en_IN"))
+        XCTAssertEqual(pocketMode.recognizerName, "DictationTranscriber en-IN")
+        XCTAssertEqual(pocketMode.state, .capturing)
+    }
+
+    // MARK: First words (decision 115)
+
+    /// In Follow-up, with nothing said yet.
+    private func followUp() async throws -> ScriptedSocket {
+        let (socket, run) = try await speaking()
+        final("One is here. Two is next.", run: run, seq: 2, on: socket)
+        await rig.eventually("the end") { rig.answers.count == 1 }
+        await rig.pass(.seconds(2))
+        rig.speaker.finishAll()
+        XCTAssertEqual(pocketMode.state, .followUp)
+        return socket
+    }
+
+    private func assertSent(_ request: String, on socket: ScriptedSocket) async throws {
+        let sent = try await socket.nextRequest()
+        XCTAssertEqual(sent.params["message"]?.string, "[voice] " + request)
+    }
+
+    func testAFollowUpKeepsWordsHeardBeforeSilero() async throws {
+        let socket = try await followUp()
+        await rig.pass(.milliseconds(1_600))
+        rig.hear("And what about")
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        rig.hear("And what about Friday")
+        rig.audio.events.speechEnded()
+        rig.hear("And what about Friday?", final: true)
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("And what about Friday?", on: socket)
+    }
+
+    func testAFollowUpBegunAsTheReplyEndsKeepsItsFirstWords() async throws {
+        let (socket, run) = try await speaking()
+        final("One is here. Two is next.", run: run, seq: 2, on: socket)
+        await rig.eventually("the end") { rig.answers.count == 1 }
+        await rig.pass(.seconds(2))
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(200))
+        rig.hear("What about")
+        XCTAssertEqual(pocketMode.state, .speaking, "not yet 600 ms")
+        rig.speaker.finishAll()
+        await rig.pass(.milliseconds(300))
+        rig.hear("What about Friday")
+        rig.audio.events.speechEnded()
+        rig.hear("What about Friday?", final: true)
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("What about Friday?", on: socket)
+    }
+
+    func testAnInterruptionKeepsWordsHeardBeforeSilero() async throws {
+        let (socket, _) = try await speaking()
+        await rig.pass(.seconds(2))
+        rig.hear("Tell me")
+        await rig.pass(.milliseconds(200))
+        XCTAssertEqual(pocketMode.state, .speaking)
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.hear("Tell me about Friday")
+        rig.audio.events.speechEnded()
+        rig.hear("Tell me about Friday.", final: true)
+        let abort = try await socket.nextRequest()
+        XCTAssertEqual(abort.method, "chat.abort")
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("Tell me about Friday.", on: socket)
+    }
+
     // MARK: Diagnostics
 
     func testDiagnosticsCompareRecognizersAndHoldNoWords() async throws {
@@ -339,6 +487,7 @@ final class PocketModeControllerTests: XCTestCase {
         _ = try await speaking()
         let text = pocketMode.diagnosticLines.joined(separator: "\n")
         XCTAssertTrue(text.contains("Median to first audio, DictationTranscriber en-IN"), text)
+        XCTAssertTrue(text.contains("Last recognizer results: t0 6w (armed)"), text)
         OCLog.store.flush()
         for words in ["tell me a story", "One is here", "Jarvis", "MoonShot", "Test glasses"] {
             XCTAssertFalse(text.contains(words), words)
