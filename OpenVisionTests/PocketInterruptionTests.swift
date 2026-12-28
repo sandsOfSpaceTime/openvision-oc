@@ -99,9 +99,11 @@ final class PocketInterruptionTests: XCTestCase {
 
     /// Both kinds of recognizer: the older one starts a new task for each utterance.
     func testAPauseStartsTheTranscriptAfresh() async throws {
+        _ = try await rig.gateway.connected()
         for hasTasks in [true, false] {
             rig.recognizer.hasTasks = hasTasks
-            _ = try await rig.armed()
+            pocketMode.start()
+            await rig.eventually("armed") { pocketMode.state == .armed }
             rig.audio.events.speechStarted()
             rig.hear("Hey")
             let utterances = rig.recognizer.utterances

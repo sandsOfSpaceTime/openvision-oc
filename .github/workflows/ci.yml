@@ -285,6 +285,8 @@ jobs:
         # timeout. Apparently deadlocked. Aborting now.", decision 79).
         # The scheme's test targets include OpenVisionUITests, which pairs Meta's mock glasses
         # (decision 81); its runner is an xctest bundle, so it's signed ad hoc like the unit tests.
+        # A test that hangs fails after 5 minutes, by name; the longest takes about 75 s. Without a
+        # limit it holds the job until its own timeout, and no log says which test it was.
         run: |
           set -o pipefail
           xcodebuild test \
@@ -296,6 +298,9 @@ jobs:
             -resultBundlePath TestResults.xcresult \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 \
             -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testAfterTwoFailuresTheCloudIsNotAskedAgain \
             -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testFailedSentenceIsSpokenInTheAppleVoiceInOrder \
             -skip-testing:OpenVisionTests/CloudTTSFallbackTests/testAppleSentenceWaitsForTheCloudClipBeforeIt \

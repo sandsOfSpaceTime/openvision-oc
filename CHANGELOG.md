@@ -21,7 +21,7 @@ follow from `[Unreleased]` on.
 - Every stop and pause has its sound, a reason in Diagnostics and a count
 - A UI test with mock glasses: taking them off pauses Pocket mode
 - "Upstream's audio options" in Voice Control, only for testing (decision 121)
-- Device tests D37 to D41, more checks in D32 and D36, and decisions 109 to 112 and 118 to 121
+- Device tests D37 to D41, more checks in D32 and D36, and decisions 109 to 112 and 118 to 122
 
 #### Changed
 - Meeting summaries that need an on-device model wait while Pocket mode runs. After meeting notes, the summary is written before Pocket mode starts again (decision 109)
