@@ -12,7 +12,9 @@ extension PocketEnvironment {
         #endif
         let clock = ContinuousClock()
         let launch = clock.now
-        let audio = VoiceAudio.live(clock: clock, now: { launch.duration(to: clock.now) })
+        let audio = VoiceAudio.live(clock: clock, now: { launch.duration(to: clock.now) }) {
+            SettingsManager.shared.settings.pocketVoice.usesUpstreamAudioOptions
+        }
         return PocketEnvironment(
             gateway: .shared,
             recognizer: OnDeviceRecognizer.live(),

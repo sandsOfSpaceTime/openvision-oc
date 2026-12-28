@@ -316,7 +316,7 @@ extension PocketMode {
             return stopCommand()
         }
         let request = StopCommand.trimJS(request)
-        guard !request.isEmpty else {
+        guard SpokenRequest.hasWords(request) else {
             return move(to: .armed, [])
         }
         let timers = [startTimer(.stillWorking), startTimer(.giveUp)]

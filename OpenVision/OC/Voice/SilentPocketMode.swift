@@ -75,6 +75,7 @@ private final class SilentAudio: PocketAudio {
 @MainActor
 private final class SilentSpeaker: PocketSpeaker {
     var onStart: (@MainActor (String) -> Void)?
+    var onProgress: (@MainActor (SpeechTimeline, Duration) -> Void)?
     var onIdle: (@MainActor () -> Void)?
     var isIdle: Bool { true }
 

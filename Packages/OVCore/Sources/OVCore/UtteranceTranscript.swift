@@ -136,7 +136,7 @@ extension UtteranceTranscript.Spoken {
         open = ""
         if piece.isFinal {
             closePhrase()
-        } else {
+        } else if SpokenRequest.hasWords(piece.text) {
             // How many of its words to drop when it goes on.
             staleWords = WakePhraseMatcher.words(in: piece.text).count
             raw = piece.text
@@ -146,8 +146,8 @@ extension UtteranceTranscript.Spoken {
 
     fileprivate mutating func take(_ piece: UtteranceTranscript.Piece, startsBeforeCut: Bool) {
         let heard = piece.text.trimmingEdges()
-        // No words: the ones already heard stay.
-        if !heard.isEmpty {
+        // No words, or only punctuation: the ones already heard stay.
+        if SpokenRequest.hasWords(heard) {
             if hasStartedOver(piece) {
                 if !open.isEmpty {
                     done.append(open)

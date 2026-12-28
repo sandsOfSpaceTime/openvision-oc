@@ -72,6 +72,7 @@ private final class EngineLab: @unchecked Sendable {
         /// Moments (of 100 ms) until the glasses' microphone can be opened.
         var notReady = 0
         var postsChangeAtStart = false
+        var usesUpstreamOptions: Bool?
     }
 
     /// Starts with voice processing that fail for a reason of their own.
@@ -174,13 +175,21 @@ final class VoiceAudioTests: XCTestCase {
     private var failures = 0
     private var isQuiet = true
     private var glassesLost = 0
+    private var usesUpstreamOptions = false
 
     override func setUp() async throws {
         let lab = EngineLab()
         self.lab = lab
         let clock = clock
         let session = PocketAudioSession(
-            activate: { lab.set { $0.activations += 1 } }, deactivate: { lab.set { $0.deactivations += 1 } }, preferGlasses: {},
+            activate: { upstream in
+                lab.set {
+                    $0.activations += 1
+                    $0.usesUpstreamOptions = upstream
+                }
+            },
+            deactivate: { lab.set { $0.deactivations += 1 } },
+            preferGlasses: {},
             devices: { lab.counts.devices }, inputName: { lab.counts.devices.input ?? "" },
             isHandsFree: { lab.counts.isHandsFree }
         )
@@ -194,7 +203,9 @@ final class VoiceAudioTests: XCTestCase {
             queue: DispatchQueue(label: "test.engine-host"),
             releaseDelay: 0.01
         )
-        audio = VoiceAudio(host: host, clock: clock, now: { clock.now.offset }, detector: nil)
+        audio = VoiceAudio(host: host, clock: clock, now: { clock.now.offset }, detector: nil) { [weak self] in
+            self?.usesUpstreamOptions ?? false
+        }
         audio.events.playbackLost = { [weak self] in self?.losses += 1 }
         audio.events.failed = { [weak self] in self?.failures += 1 }
         audio.events.glassesLost = { [weak self] in self?.glassesLost += 1 }
@@ -357,7 +368,8 @@ final class VoiceAudioTests: XCTestCase {
             $0.isHandsFree = true
         }
         try await start()
-        await pass(.seconds(1))
+        // Long after voice processing's start, which can move the route for a moment.
+        await pass(.seconds(3))
         XCTAssertTrue(audio.usesGlasses)
         lab.set {
             $0.devices = .init(input: "phone", output: "speaker")
@@ -440,6 +452,29 @@ final class VoiceAudioTests: XCTestCase {
         await pass(.seconds(2))
         XCTAssertEqual(lab.counts.builds.count, builds + 1)
         XCTAssertTrue(audio.isVoiceProcessingOn)
+    }
+
+    // MARK: The speaker option (decision 121)
+
+    func testTheSpeakerIsAskedForOnlyWithoutTheGlasses() {
+        let glasses = PocketAudioSession.options(hasHandsFree: true, usesUpstreams: false)
+        XCTAssertFalse(glasses.contains(.defaultToSpeaker))
+        let phone = PocketAudioSession.options(hasHandsFree: false, usesUpstreams: false)
+        XCTAssertTrue(phone.contains(.defaultToSpeaker), "or it plays in the earpiece")
+        XCTAssertEqual(phone.subtracting(.defaultToSpeaker), glasses, "nothing else differs")
+        for hasHandsFree in [true, false] {
+            XCTAssertEqual(PocketAudioSession.options(hasHandsFree: hasHandsFree, usesUpstreams: true), phone)
+        }
+    }
+
+    func testTheSwitchIsReadAtEachStart() async throws {
+        try await start()
+        XCTAssertEqual(lab.counts.usesUpstreamOptions, false)
+        audio.stop(playing: nil)
+        await audio.released()
+        usesUpstreamOptions = true
+        try await start()
+        XCTAssertEqual(lab.counts.usesUpstreamOptions, true)
     }
 
     // MARK: The glasses' flicker (build 8.5)

@@ -101,6 +101,7 @@ final class FakeAudio: PocketAudio {
 @MainActor
 final class FakeSpeaker: PocketSpeaker {
     var onStart: (@MainActor (String) -> Void)?
+    var onProgress: (@MainActor (SpeechTimeline, Duration) -> Void)?
     var onIdle: (@MainActor () -> Void)?
     var isIdle: Bool { queue.isEmpty }
     private(set) var queue: [String] = []

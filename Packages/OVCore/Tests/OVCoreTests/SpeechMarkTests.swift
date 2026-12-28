@@ -17,6 +17,21 @@ struct SpeechMarkTests {
         #expect(mark.words(before: .seconds(12)) == 8)
     }
 
+    @Test func eachWordKeepsTheTimeItWasFirstHeard() {
+        var mark = SpeechMark()
+        mark.reset(to: 2)
+        mark.heard(3, at: .seconds(1))
+        mark.heard(5, at: .seconds(2))
+        // A revision takes a word back, and it comes again.
+        mark.heard(4, at: .seconds(3))
+        mark.heard(6, at: .seconds(4))
+        #expect(mark.times(after: 2) == [.seconds(1), .seconds(2), .seconds(2), .seconds(4)])
+        #expect(mark.times(after: 4) == [.seconds(2), .seconds(4)])
+        #expect(mark.times(after: 9).isEmpty)
+        mark.reset(to: 6)
+        #expect(mark.times(after: 6).isEmpty)
+    }
+
     @Test func withNothingHeardItIsWhereItWasReset() {
         var mark = SpeechMark()
         #expect(mark.words(before: .seconds(3)) == 0)

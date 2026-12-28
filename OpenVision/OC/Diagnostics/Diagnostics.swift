@@ -19,11 +19,17 @@ enum Diagnostics {
             let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
             let route = AVAudioSession.sharedInstance().currentRoute
+            let old = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let before = old.map(Diagnostics.routeSummary) ?? "unknown"
+            let speaker = AVAudioSession.sharedInstance().categoryOptions.contains(.defaultToSpeaker) ? "on" : "off"
             OCLog.count(.audioRouteChanges)
             let summary = Diagnostics.routeSummary(route)
             let names = Diagnostics.portNames(route)
             let why = Diagnostics.reasonName(reason)
-            OCLog.info(.audio, "Route changed (\(why, privacy: .public)): \(summary, privacy: .public) [\(names, privacy: .private)]")
+            OCLog.info(.audio, """
+            Route changed (\(why, privacy: .public)): \(summary, privacy: .public) [\(names, privacy: .private)], \
+            before: \(before, privacy: .public), speaker option \(speaker, privacy: .public)
+            """)
         }
     }()
 

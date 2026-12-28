@@ -175,6 +175,7 @@
 		DC15617542D9A527509E2F08 /* GlassesProblem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684F3E116394C26CBAD72885 /* GlassesProblem.swift */; };
 		DC6776A7CBFBB8E151FB6B85 /* LocalAgentRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD3DFE96152AAE9145F104D6 /* LocalAgentRouteTests.swift */; };
 		DCA893B0F4EB539CA4C1EC00 /* AppleNativeTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBE980F673E3077B58977E5 /* AppleNativeTools.swift */; };
+		DCAF7B3F2691364ED701A1A2 /* PocketAudioSession+Live.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23FF8739FA726615E7384733 /* PocketAudioSession+Live.swift */; };
 		DE8460EF8F528390314CC638 /* SecretStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB60102F0F0F6351EB2D16F3 /* SecretStoreTests.swift */; };
 		DEDDFE1C547FBEA14ED1DFD2 /* MarkdownTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954ECAE39A6F8FFF047EC8BE /* MarkdownTextTests.swift */; };
 		E002D977473CAE9959691682 /* Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6188DD26571BACB30096654D /* Conversation.swift */; };
@@ -251,6 +252,7 @@
 		1DEFA4D88104B952050D0475 /* GatewayChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewayChatTests.swift; sourceTree = "<group>"; };
 		20B4FD528125C8A3DB39A9BB /* PocketVoiceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketVoiceView.swift; sourceTree = "<group>"; };
 		21BA9FA4339FC0519DD68759 /* MeetingDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingDetailView.swift; sourceTree = "<group>"; };
+		23FF8739FA726615E7384733 /* PocketAudioSession+Live.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PocketAudioSession+Live.swift"; sourceTree = "<group>"; };
 		2410F1B11CD5A7070F3E7590 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2612B6630DAE1360F7FBFEE5 /* GeminiVisionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiVisionService.swift; sourceTree = "<group>"; };
 		266032AAD0DF8037A64CAB15 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
@@ -689,6 +691,7 @@
 				3AE7245EF66551C911ACBEA5 /* AudioNotifications.swift */,
 				9D43B0D9284E28D4BE2E09EB /* Earcons.swift */,
 				79F28EE0297D8C3C898F9BCB /* OnDeviceRecognizer.swift */,
+				23FF8739FA726615E7384733 /* PocketAudioSession+Live.swift */,
 				5F8295293A7A90F00C97C3A4 /* PocketEnvironment+Live.swift */,
 				65A8A376C80EEF6C4E28CADE /* PocketModeController.swift */,
 				AFF37A541A71BD2BA70D0B4F /* PocketModeController+Turns.swift */,
@@ -1388,6 +1391,7 @@
 				EF5319DFC76B8BD9A50EF195 /* OpenVisionApp.swift in Sources */,
 				A6DFAE3BA2649C4A1EBD9CEB /* PairingFlow.swift in Sources */,
 				132BB9A92944ED3BAFA40F5F /* PairingView.swift in Sources */,
+				DCAF7B3F2691364ED701A1A2 /* PocketAudioSession+Live.swift in Sources */,
 				A6D7A86D3DD0332A55EE0EBD /* PocketEnvironment+Live.swift in Sources */,
 				49A41775E55F09F56289E3D4 /* PocketModeController+Turns.swift in Sources */,
 				B7DC16D28F79C00F8AE61E9F /* PocketModeController.swift in Sources */,

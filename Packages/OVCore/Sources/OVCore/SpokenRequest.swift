@@ -12,6 +12,12 @@ public enum SpokenRequest {
         tag + " " + request
     }
 
+    /// True when `text` has a letter or a digit. A recognizer's result can be only a full stop, and that is
+    /// never a request (docs/fork/DECISIONS.md 118).
+    public static func hasWords(_ text: String) -> Bool {
+        text.contains { $0.isLetter || $0.isNumber }
+    }
+
     /// Your message as it is shown: without the tag, if it starts with one.
     public static func untagged(_ message: String) -> String {
         guard message.hasPrefix(tag) else { return message }

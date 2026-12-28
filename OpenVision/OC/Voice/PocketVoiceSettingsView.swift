@@ -37,7 +37,9 @@ struct PocketVoiceSettingsView: View {
             } header: {
                 Text("Speech recognition")
             } footer: {
-                Text("Always on this phone. Automatic uses Apple's newest recognizer, which ignores the list of words. "
+                Text("A change applies the next time you start Pocket mode. "
+                     + "Always on this phone. Automatic uses Apple's newest recognizer, which ignores the "
+                     + "list of words. "
                      + "Dictation listens for them and for the wake phrase. Separate the words with commas. "
                      + "Older recognizer is only for testing the one that stands in when the newer ones don't start. "
                      + "Diagnostics shows which one ran and how fast it was.")
@@ -67,6 +69,17 @@ struct PocketVoiceSettingsView: View {
                 Text("System Default picks the best Indian English voice on this phone. For a better one, download an "
                      + "Enhanced or Premium voice in iOS Settings, Accessibility, Read & Speak. "
                      + "Replies don't use Kokoro yet.")
+            }
+
+            Section {
+                Toggle("Upstream's audio options", isOn: voice.usesUpstreamAudioOptions)
+                    .accessibilityIdentifier("voice.upstreamAudio")
+            } header: {
+                Text("Glasses audio")
+            } footer: {
+                Text("Only for testing: it prefers the phone's speaker even with the glasses connected, as OpenVision "
+                     + "does. Leave it off unless a test asks for it. A change applies the next time you start Pocket "
+                     + "mode.")
             }
 
             Section("Meeting notes") {

@@ -312,6 +312,8 @@ final class DeviceSpeechSession: RecognizerSession {
     private var phrases: [Int: Phrase] = [:]
     private var current = 0
     private var quickFailures = 0
+    /// No task runs: the last one ended without having heard a sound.
+    private var isWaitingForSound = false
 
     init(tasks: any SpeechTasks, phrases: [String], inlet: AudioInlet, events: RecognizerEvents) {
         self.tasks = tasks
@@ -327,6 +329,7 @@ final class DeviceSpeechSession: RecognizerSession {
     /// Starts a task and gives it the audio. Returns where in the audio that was.
     @discardableResult
     private func begin() -> Duration {
+        isWaitingForSound = false
         let id = events.nextTask()
         current = id
         let task = tasks.begin(vocabulary: vocabulary) { [weak self] in self?.heard(id, $0) }
@@ -350,6 +353,10 @@ final class DeviceSpeechSession: RecognizerSession {
         guard hasEnded else { return }
         phrases[id] = nil
         guard id == current else { return }
+        guard end > phrase.start else {
+            beginWithSound()
+            return
+        }
         if result.hasFailed, end - phrase.start < Self.quickFailure {
             quickFailures += 1
         }
@@ -360,9 +367,26 @@ final class DeviceSpeechSession: RecognizerSession {
         begin()
     }
 
+    /// With the glasses off the microphone is muted for minutes, and iOS ends a task that hears nothing.
+    /// The next one starts with the next sound, which itself is lost: a few hundredths of a second.
+    private func beginWithSound() {
+        isWaitingForSound = true
+        inlet.connect { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.isWaitingForSound else { return }
+                    self.begin()
+                }
+            }
+        }
+    }
+
     func finalize() {
         let old = current
-        phrases[old]?.end = begin()
+        // On its own line: `begin` changes `phrases`, and inside an assignment to it Swift stops the app
+        // (docs/fork/DECISIONS.md 118).
+        let end = begin()
+        phrases[old]?.end = end
         phrases[old]?.task.endAudio()
     }
 
@@ -375,6 +399,7 @@ final class DeviceSpeechSession: RecognizerSession {
     }
 
     func stop() {
+        isWaitingForSound = false
         for phrase in phrases.values {
             phrase.task.cancel()
         }

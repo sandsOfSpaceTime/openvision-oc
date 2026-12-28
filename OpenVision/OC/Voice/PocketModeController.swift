@@ -38,6 +38,8 @@ final class PocketModeController: ObservableObject {
         /// Silero works in steps of 256 ms, so it says speech started, or ended, this much late.
         static let speechStartLag = Duration.milliseconds(200)
         static let speechEndLag = Duration.milliseconds(380)
+        /// Speech that goes on after a pause this short is still the same speech.
+        static let samePhrase = Duration.milliseconds(1_500)
         /// Without Silero, this much time with no new words ends a request.
         static let quietTranscript = Duration.milliseconds(1_600)
         /// The most a word's text trails its sound.
@@ -109,6 +111,10 @@ final class PocketModeController: ObservableObject {
     private var mark = 0
     /// Where `mark` goes when Silero hears speech over a reply.
     private var speechMark = SpeechMark()
+    /// When the speech that is going on, or paused a moment ago, began.
+    private var speechBegan = Duration.zero
+    /// The request interrupted a reply: words of the reply that the microphone picked up aren't in it.
+    private var isInterruption = false
     /// Times Silero heard speech since the recognizer last had words.
     private var unheard = 0
     /// The request comes after the wake phrase, not after `mark`.
@@ -144,6 +150,10 @@ final class PocketModeController: ObservableObject {
             self.map { $0.state == .armed && !$0.isSpeechOn && $0.transcript.text.isEmpty } ?? false
         }
         environment.speaker.onStart = { [weak self] in self?.sentenceStarted($0) }
+        environment.speaker.onProgress = { [weak self] timeline, position in
+            guard let self else { return }
+            self.echoGuard.played(timeline, position: position, at: self.now)
+        }
         environment.speaker.onIdle = { [weak self] in self?.speakerIsIdle() }
         environment.audio.events = PocketAudioEvents(
             speechStarted: { [weak self] in self?.speechStarted() },
@@ -395,20 +405,27 @@ extension PocketModeController {
         case .followUp:
             // The utterance goes on: you may have begun to speak already, and every word that comes
             // from now on is yours. When Silero heard you begin, `mark` is there.
-            if !isSpeechOn { mark = transcript.wordCount }
+            if !isSpeechOn, !hasJustPaused { mark = transcript.wordCount }
             isAfterWake = false
+            isInterruption = false
             request = ""
         case .speaking:
-            mark = transcript.wordCount
-            speechMark.reset(to: mark)
             isAfterWake = false
-            if isSpeechOn { followSpeech() }
+            if isSpeechOn {
+                // You began while it was still thinking.
+                mark = speechMark.words(before: speechBegan)
+                followSpeech()
+            } else {
+                mark = transcript.wordCount
+                speechMark.reset(to: mark)
+            }
         case .off, .paused:
             // The state machine looks after its own.
             for timer in timers.keys where !timer.isMachines { cancel(timer) }
             isSpeechOn = false
             isSpeechSustained = false
-            clearUtterance()
+            // What was said before a pause has nothing to do with what comes after it.
+            if state == .off { clearUtterance() } else { endUtterance() }
         }
     }
 
@@ -552,7 +569,7 @@ extension PocketModeController {
         let hasChanged = transcript.add(piece)
         if hasChanged {
             lastWords = now
-            if state == .speaking { speechMark.heard(transcript.wordCount, at: now) }
+            speechMark.heard(transcript.wordCount, at: now)
             follow(transcript.text)
         }
         if state == .capturing, isSettling, transcript.isSettled {
@@ -600,11 +617,11 @@ extension PocketModeController {
         for timer in [TimerName.endOfTurn, .settle, .utterance] {
             cancel(timer)
         }
-        if state == .speaking {
+        let start = now - Timing.speechStartLag
+        if start - lastSpeechEnd > Timing.samePhrase {
+            speechBegan = start
             // The recognizer can have had the first words already.
-            mark = speechMark.words(before: now - Timing.speechStartLag)
-            // Unless they were the reply's own.
-            if echoGuard.isEcho(transcript.text(afterWords: mark), at: now) { mark = transcript.wordCount }
+            if state == .speaking { mark = speechMark.words(before: start) }
         }
         if state == .speaking || state == .followUp { followSpeech() }
         unheard += 1
@@ -652,20 +669,36 @@ extension PocketModeController {
 
     // MARK: Barge-in and follow-up
 
-    /// What was said since the speech being followed began. With voice processing off, words that are
-    /// only the reply's own echo are left behind as they come.
+    /// What was said since the speech being followed began.
     private enum Overheard {
         case nothing, echo, words(String)
     }
 
+    /// Speech ended a moment ago, and could go on. Without voice processing it could be the reply's own.
+    private var hasJustPaused: Bool {
+        environment.audio.isVoiceProcessingOn && now - lastSpeechEnd < Timing.samePhrase
+    }
+
+    /// Everything since you began to speak over the reply, without the words before your first one that
+    /// were being played when they were heard (docs/fork/DECISIONS.md 119).
+    private var saidOverReply: String {
+        let text = transcript.text(afterWords: mark)
+        return transcript.text(
+            afterWords: mark + echoGuard.leadingEcho(in: text, heardAt: speechMark.times(after: mark))
+        )
+    }
+
     private func overheard() -> Overheard {
         let text = transcript.text(afterWords: mark)
-        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return .nothing }
-        guard echoGuard.isEcho(text, at: now) else { return .words(text) }
-        if !environment.audio.isVoiceProcessingOn {
-            mark = transcript.wordCount
-            speechMark.reset(to: mark)
+        guard SpokenRequest.hasWords(text) else { return .nothing }
+        if state == .speaking {
+            // Words the reply has too don't interrupt it, but they stay: they can be the start of yours.
+            guard !echoGuard.isEcho(text, heardAt: speechMark.times(after: mark)) else { return .echo }
+            let own = saidOverReply
+            return SpokenRequest.hasWords(own) ? .words(own) : .echo
         }
+        guard echoGuard.isEcho(text, at: now) else { return .words(text) }
+        if !environment.audio.isVoiceProcessingOn { mark = transcript.wordCount }
         return .echo
     }
 
@@ -690,6 +723,7 @@ extension PocketModeController {
         bargeIns += 1
         OCLog.count(.bargeIns)
         isAfterWake = false
+        isInterruption = true
         handle(.bargeIn)
         capture()
     }
@@ -713,8 +747,9 @@ extension PocketModeController {
     private func capture() {
         guard state == .capturing else { return }
         if !isAfterWake {
-            request = matcher.withoutLeadingPhrase(transcript.text(afterWords: mark))
+            request = matcher.withoutLeadingPhrase(isInterruption ? saidOverReply : transcript.text(afterWords: mark))
         }
+        if !SpokenRequest.hasWords(request) { request = "" }
         heardText = request
         if request.isEmpty {
             // Its words were taken back: wait for new ones, as after the wake phrase.
@@ -796,6 +831,7 @@ extension PocketModeController {
         mark = 0
         speechMark.reset(to: 0)
         isAfterWake = false
+        isInterruption = false
         isSettling = false
         request = ""
     }
@@ -851,9 +887,11 @@ private struct RecognizerTrace {
     private static let perLine = 8
     private var results: [String] = []
 
-    /// Such as "t3 4w final (armed)": task 3, four words.
+    /// Such as "t3 4w final (armed)": task 3, four words. A result can be only a full stop.
     mutating func add(_ piece: UtteranceTranscript.Piece, state: String) {
-        results.append("t\(piece.task) \(piece.wordCount)w\(piece.isFinal ? " final" : "") (\(state))")
+        let isPunctuation = piece.wordCount == 0 && piece.text.contains { !$0.isWhitespace }
+        let words = isPunctuation ? "punctuation" : "\(piece.wordCount)w"
+        results.append("t\(piece.task) \(words)\(piece.isFinal ? " final" : "") (\(state))")
         if results.count > Self.limit { results.removeFirst() }
     }
 

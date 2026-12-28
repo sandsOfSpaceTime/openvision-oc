@@ -73,6 +73,44 @@ struct AudioRestartPolicyTests {
         ])
     }
 
+    @Test func voiceProcessingsOwnRouteChangeIsNotCounted() {
+        // Build 8.5 at 14:20: each start with voice processing stopped its own engine.
+        var policy = Policy()
+        _ = policy.decide(running(glasses), at: .zero)
+        for step in 1...Policy.ownLimit {
+            #expect(policy.decide(stopped(glasses), at: .seconds(step), afterOwnStart: true) == .startAgain)
+        }
+        // It can't go on for ever: from here they count, and then it runs without.
+        var decisions: [Policy.Decision] = []
+        for step in 4..<8 {
+            decisions.append(policy.decide(
+                stopped(glasses, canStartAgain: false), at: .seconds(step), afterOwnStart: true
+            ))
+        }
+        #expect(decisions == Array(repeating: .rebuild(voiceProcessing: true), count: Policy.limit)
+            + [.rebuild(voiceProcessing: false)])
+    }
+
+    @Test func aRetryMayStartAgainAfterItsOwnRouteChange() {
+        var policy = Policy()
+        for step in 0..<4 {
+            _ = policy.decide(stopped(glasses, canStartAgain: false), at: .milliseconds(500 * step))
+        }
+        #expect(policy.decide(stopped(glasses), at: .seconds(8), afterOwnStart: true) == .startAgain)
+        #expect(policy.decide(stopped(glasses, canStartAgain: false), at: .seconds(9), afterOwnStart: true)
+            == .rebuild(voiceProcessing: true))
+    }
+
+    @Test func aMicrophoneThatIsNotReadyIsWaitedForLongerEachTime() {
+        var policy = Policy()
+        #expect(policy.waitForMicrophone(at: .zero) == .milliseconds(500))
+        #expect(policy.waitForMicrophone(at: .seconds(1)) == .milliseconds(1_500))
+        #expect(policy.waitForMicrophone(at: .seconds(3)) == nil)
+        policy.voiceProcessingFailed(on: phone)
+        #expect(policy.decide(stopped(phone, canStartAgain: false), at: .seconds(3)) == .rebuild(voiceProcessing: false))
+        #expect(policy.waitForMicrophone(at: .seconds(20)) == .milliseconds(500), "a new problem")
+    }
+
     @Test func anotherDeviceStartsTheCountAgain() {
         var policy = Policy()
         for step in 0..<4 {

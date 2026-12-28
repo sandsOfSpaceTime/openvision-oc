@@ -517,6 +517,47 @@ final class PocketModeControllerTests: XCTestCase {
         try await assertSent("An itinerary for a short trip to Kerala.", on: socket)
     }
 
+    /// The microphone picks up the reply, and then you speak.
+    func testOnlyWordsThatWerePlayingAreLeftOutOfAnInterruption() async throws {
+        let sentence = "Here is an itinerary for a short trip."
+        let (socket, _) = try await speaking(sentence + " Next. ")
+        // The synthesizer's marks: a word each half second. "a" is played at 2.5 s, "short" at 3 s.
+        var marks: [SpeechTimeline.Mark] = []
+        var place = 0
+        for word in sentence.split(separator: " ") {
+            marks.append(.init(location: place, length: word.count, start: .milliseconds(500 * marks.count)))
+            place += word.count + 1
+        }
+        rig.speaker.onProgress?(SpeechTimeline(sentence: sentence, marks: marks, length: .seconds(4)), .zero)
+        await rig.pass(.milliseconds(3_200))
+        rig.audio.events.speechStarted()
+        rig.hear("a short")
+        await rig.pass(.milliseconds(600))
+        XCTAssertEqual(pocketMode.state, .speaking, "only the reply so far")
+        rig.hear("a short give me a short trip to Kerala")
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.audio.events.speechEnded()
+        rig.hear("a short give me a short trip to Kerala.", final: true)
+        _ = try await socket.nextRequest()
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("give me a short trip to Kerala.", on: socket)
+    }
+
+    func testAnInterruptionBegunWhileItWasThinkingKeepsItsFirstWords() async throws {
+        let socket = try await rig.armed()
+        let run = try await rig.ask("Hey Jarvis, tell me a story", on: socket)
+        await rig.pass(.seconds(3))
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(300))
+        rig.hear("Never mind the story")
+        delta("One is here. Two is next. ", run: run, seq: 1, on: socket)
+        await rig.eventually("speaking") { pocketMode.state == .speaking }
+        await rig.pass(.milliseconds(500))
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.hear("Never mind the story tell me the news")
+        XCTAssertEqual(pocketMode.heardText, "Never mind the story tell me the news")
+    }
+
     // MARK: Only punctuation
 
     func testStopWhoseFinalResultIsOnlyAFullStopStops() async throws {
