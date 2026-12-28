@@ -46,6 +46,27 @@ struct ChatModelsTests {
         #expect(json.keys == ["sessionKey", "message", "idempotencyKey"])
     }
 
+    @Test("A typed message carries the Chat's work context, as section 9's rules expect it")
+    func typedWorkContext() throws {
+        let params = ChatSendParams(
+            sessionKey: "agent:main:glasses", message: "Hi", idempotencyKey: "test-key-3",
+            workContext: .forTyped("Hi")
+        )
+        let json = try JSONValue.parse(GatewayJSON.encoder().encode(params))
+        #expect(json["workContext"]?["page"] == .string("OpenVision Chat"))
+        #expect(json["workContext"]?["detail"]?["display"] == .string("Markdown"))
+        #expect(json["workContext"]?.keys == ["page", "detail"])
+        #expect(json["message"] == .string("Hi"))
+    }
+
+    @Test(
+        "The gateway refuses a work context on commands and stop words, so they carry none",
+        arguments: ["/status", " /new", "!ls", "stop", "Please stop"]
+    )
+    func commandsCarryNoContext(_ message: String) {
+        #expect(ChatWorkContext.forTyped(message) == nil)
+    }
+
     @Test("fastMode is true, false, \"auto\" or \"ultrafast\" on the wire")
     func fastModeValues() throws {
         let encoder = GatewayJSON.encoder()

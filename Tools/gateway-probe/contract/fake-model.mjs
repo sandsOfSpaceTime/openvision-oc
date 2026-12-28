@@ -174,10 +174,10 @@ function readTurn(body) {
       }
       for (const [prompt, scenario] of SCENARIOS) {
         if (text.includes(prompt)) {
-          return { scenario, stage: toolResults, skipped };
+          return { scenario, stage: toolResults, skipped, text };
         }
       }
-      return { scenario: undefined, stage: toolResults, skipped };
+      return { scenario: undefined, stage: toolResults, skipped, text };
     }
   }
   log(`no probe prompt in ${messages.length} messages; the last: ${messages.slice(-3).map(shapeOf).join(", ")}`);
@@ -340,10 +340,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     completions += 1;
-    const { scenario, stage, skipped } = readTurn(body);
+    const { scenario, stage, skipped, text = "" } = readTurn(body);
+    // Whether the app's work context came with the message (docs/fork/DECISIONS.md 116).
+    const isTypedChat = text.includes('"page":"OpenVision Chat"') && text.includes('"display":"Markdown"');
     log(
       `completion ${completions}: stream ${body.stream === true}, scenario ${scenario?.name ?? "canned"}, stage ${stage}, ` +
-        `${skipped} other user messages, ${Array.isArray(body.messages) ? body.messages.length : 0} messages`,
+        `${skipped} other user messages, ${Array.isArray(body.messages) ? body.messages.length : 0} messages, ` +
+        `typed-chat context ${isTypedChat ? "yes" : "no"}`,
     );
     if (body.stream === true) {
       if (scenario) {

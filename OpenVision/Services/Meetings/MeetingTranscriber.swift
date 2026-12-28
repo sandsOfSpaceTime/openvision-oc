@@ -570,7 +570,7 @@ private final class AnalyzerSession: @unchecked Sendable {
         if status != .installed {
             guard status == .supported || status == .downloading else { return nil }
             @Sendable func download(progress: (@MainActor (Double) -> Void)? = nil) async throws {
-                try? await AssetInventory.reserve(locale: supported)
+                await SpeechModels.shared.reserve(supported.identifier, for: .meetingNotes)
                 guard let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) else { return }
                 // Report progress twice a second while the download runs.
                 let reporter = Task { @MainActor in

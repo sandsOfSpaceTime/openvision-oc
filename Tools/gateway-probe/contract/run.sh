@@ -292,6 +292,11 @@ probe abort 90 "$main"
 echo "== stop-word: a message that is only a stop word stops the reply, bare and behind a label"
 probe stop-word 120 "$main"
 
+echo "== typed: a typed message's work context reaches the model, and history shows only the text"
+probe typed 90 "$main"
+[ "$(grep -c 'typed-chat context yes' /out/fake-model.log)" -eq 1 ] ||
+  fail "the model should have seen the typed message's work context exactly once"
+
 # Session 2.4's steps (decision 96). exec needs no config: with no sandbox it runs on the gateway
 # host without approval, and an unset tool profile offers every core tool. If exec or message is
 # missing, the fake model refuses the turn and logs the tools it was offered.

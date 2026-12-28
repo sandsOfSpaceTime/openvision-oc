@@ -91,6 +91,9 @@ final class VoiceEngineHost: @unchecked Sendable {
         self.releaseDelay = releaseDelay
     }
 
+    /// On the main actor, like everything that waits for it, so that the work is queued before the caller
+    /// lets go of the main thread. Otherwise a `stop` in between is overtaken, and the microphone stays on.
+    @MainActor
     private func run<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { continuation.resume(with: Result(catching: work)) }
@@ -99,6 +102,7 @@ final class VoiceEngineHost: @unchecked Sendable {
 
     // MARK: - Engine
 
+    @MainActor
     func activateSession() async throws {
         try await run {
             self.closed()
@@ -107,6 +111,7 @@ final class VoiceEngineHost: @unchecked Sendable {
     }
 
     /// Replaces the engine. `onChange` runs on the engine's own queue when its configuration changes.
+    @MainActor
     func build(
         voiceProcessing: Bool, feed: @escaping Feed, onChange: @escaping @Sendable () -> Void
     ) async throws -> Started {
@@ -122,6 +127,7 @@ final class VoiceEngineHost: @unchecked Sendable {
         }
     }
 
+    @MainActor
     func startAgain() async throws -> Started {
         try await run {
             guard let unit = self.unit else { throw VoiceAudioError.noMicrophone }
@@ -131,6 +137,7 @@ final class VoiceEngineHost: @unchecked Sendable {
     }
 
     /// The engine and the route now, with the glasses preferred.
+    @MainActor
     func status() async -> Status? {
         try? await run {
             self.session.preferGlasses()
@@ -181,6 +188,7 @@ final class VoiceEngineHost: @unchecked Sendable {
     }
 
     /// Returns once everything asked for before it is done, and the session was let go.
+    @MainActor
     func finished() async {
         await withCheckedContinuation { continuation in
             queue.async {

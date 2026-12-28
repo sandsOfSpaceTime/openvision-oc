@@ -15,7 +15,8 @@ public struct ChatTurn: Sendable, Equatable {
         message: String,
         attachments: [ChatAttachment]? = nil,
         fastMode: ChatFastMode? = nil,
-        queueMode: ChatQueueMode? = nil
+        queueMode: ChatQueueMode? = nil,
+        workContext: ChatWorkContext? = nil
     ) {
         params = ChatSendParams(
             sessionKey: sessionKey,
@@ -23,7 +24,8 @@ public struct ChatTurn: Sendable, Equatable {
             idempotencyKey: UUID().uuidString.lowercased(),
             attachments: attachments,
             fastMode: fastMode,
-            queueMode: queueMode
+            queueMode: queueMode,
+            workContext: workContext
         )
     }
 }

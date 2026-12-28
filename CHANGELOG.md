@@ -26,6 +26,22 @@ follow from `[Unreleased]` on.
 - Meeting summaries that need an on-device model wait while Pocket mode runs. After meeting notes, the summary is written before Pocket mode starts again (decision 109)
 - "Listening again" is said once the microphone is back, no longer before
 
+### Fix · Voice turns from build 7.3's device tests (2026-12-24)
+
+#### Fixed
+- "Hey Jarvis" worked once per start with the older recognizer, and some requests were sent empty: results from overlapping recognition tasks were mixed up (decision 114)
+- When iOS wrongly calls the speech models missing, Pocket mode tries them anyway, and goes back to the better recognizer by itself, without a relaunch (decision 113)
+- Follow-ups and interruptions keep their first words (decision 115)
+- Typed messages tell the agent that they were typed in Chat and that Markdown shows, so that answers can be formatted. This needs the updated `docs/fork/openclaw/glasses-voice/AGENTS-block.md` on the gateway (decision 116)
+- Stopping Pocket mode in the instant its audio engine starts could leave the microphone on (decision 117)
+- Speech model reservations are released when iOS's limit is reached, shared with meeting notes (decision 113)
+
+#### Added
+- Recognizer setting "Older recognizer", for testing
+- Diagnostics: the last 40 recognizer results without their words. The log has iOS's answers and errors about speech models
+- A contract test step for typed messages
+- Build 7.3's results in the run log, D32 and D35 extended, and decisions 113 to 117
+
 ### Fix · Audio restarts and freezes from build 6.4's device tests (2026-12-23)
 
 #### Fixed

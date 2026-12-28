@@ -38,7 +38,8 @@ private final class SilentRecognizer: PocketRecognizer {
     var onPiece: (@MainActor (UtteranceTranscript.Piece) -> Void)?
     var onFailure: (@MainActor () -> Void)?
     var feed: @Sendable (AVAudioPCMBuffer) -> Void { { _ in } }
-    var position: Duration { .zero }
+    var onChange: (@MainActor (RecognizerPlan.Candidate) -> Void)?
+    var isQuiet: @MainActor () -> Bool = { false }
 
     func start(
         _ preference: RecognizerPlan.Preference, phrases: [String], onStatus: @escaping @MainActor (String?) -> Void
@@ -47,6 +48,8 @@ private final class SilentRecognizer: PocketRecognizer {
     }
 
     func finalize() {}
+    func startUtterance() -> UtteranceStart { UtteranceStart(position: .zero, task: nil) }
+    func speechWentUnheard() {}
     func stop() {}
 }
 

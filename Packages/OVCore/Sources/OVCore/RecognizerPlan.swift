@@ -16,6 +16,8 @@ public enum RecognizerPlan {
         case automatic
         /// DictationTranscriber first: it takes the vocabulary list.
         case dictation
+        /// SFSpeechRecognizer only: for testing it on a phone that has the newer ones.
+        case older
     }
 
     public struct Candidate: Sendable, Equatable {
@@ -42,6 +44,7 @@ public enum RecognizerPlan {
         let order: [Engine] = switch preference {
         case .automatic: [.speechTranscriber, .dictationTranscriber, .speechRecognizer]
         case .dictation: [.dictationTranscriber, .speechTranscriber, .speechRecognizer]
+        case .older: [.speechRecognizer]
         }
         return order.flatMap { engine in
             locales.compactMap { wanted in
@@ -69,5 +72,28 @@ public enum Vocabulary {
             !phrase.isEmpty && seen.insert(phrase.lowercased()).inserted
         }
         return Array(phrases.prefix(limit))
+    }
+}
+
+/// Which speech model reservations to keep (docs/fork/DECISIONS.md 113). iOS lets an app reserve only a
+/// few languages, Pocket mode and meeting notes share them, and iOS never drops one by itself.
+public enum SpeechReservations {
+    /// The reservation to give up so that `wanted` fits, or nil when every other one is needed.
+    ///
+    /// - Parameters:
+    ///   - pocketMode: the language Pocket mode last ran in, which only Pocket mode's own may replace. Nil
+    ///     when it hasn't run yet: then any language it might use is kept.
+    ///   - inUse: languages something is listening in now.
+    public static func victim(
+        reserved: [String], wanted: String, pocketMode: String?, inUse: [String]
+    ) -> String? {
+        let kept = Set(([wanted] + inUse + (pocketMode.map { [$0] } ?? RecognizerPlan.locales)).map(RecognizerPlan.normalized))
+        let free = reserved.filter { !kept.contains(RecognizerPlan.normalized($0)) }
+        // One that Pocket mode could fall back to goes last.
+        return free.first { !RecognizerPlan.locales.contains(RecognizerPlan.normalized($0)) } ?? free.first
+    }
+
+    public static func contains(_ locale: String, in reserved: [String]) -> Bool {
+        reserved.contains { RecognizerPlan.normalized($0) == RecognizerPlan.normalized(locale) }
     }
 }

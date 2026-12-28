@@ -144,6 +144,8 @@ final class ProbeSession {
     private(set) var events: EventCollector
     /// The turns sent, each with how many client events had come before it, for `transcript()`.
     private var sentTurns: [(at: Int, turn: ChatTurn, reply: ChatSendReply)] = []
+    /// The newest turn, to send it again.
+    var lastTurn: ChatTurn? { sentTurns.last?.turn }
 
     init(step: Step) throws {
         self.step = step
@@ -229,8 +231,8 @@ final class ProbeSession {
     }
 
     /// Sends one turn and returns its run id.
-    func sendTurn(_ message: String) async throws -> String {
-        guard let ack = try await sendMessage(message).ack else {
+    func sendTurn(_ message: String, workContext: ChatWorkContext? = nil) async throws -> String {
+        guard let ack = try await sendMessage(message, workContext: workContext).ack else {
             throw ProbeFailure("chat.send took the message as a stop command")
         }
         Output.line("chat.send acknowledged: \(ack.status)")
@@ -238,8 +240,8 @@ final class ProbeSession {
     }
 
     /// Sends one message and returns the gateway's answer: a turn, or a stop command's result.
-    func sendMessage(_ message: String) async throws -> ChatSendReply {
-        let turn = ChatTurn(sessionKey: GatewayClient.defaultSessionKey, message: message)
+    func sendMessage(_ message: String, workContext: ChatWorkContext? = nil) async throws -> ChatSendReply {
+        let turn = ChatTurn(sessionKey: GatewayClient.defaultSessionKey, message: message, workContext: workContext)
         let at = events.all.count
         do {
             let reply = try await client.send(turn)

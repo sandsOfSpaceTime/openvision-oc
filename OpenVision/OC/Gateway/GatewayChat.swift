@@ -47,7 +47,9 @@ final class GatewayChat: ObservableObject {
         let turn = ChatTurn(
             sessionKey: gateway.sessionKey,
             message: message,
-            queueMode: transcript.activeRunId == nil ? nil : .interrupt
+            queueMode: transcript.activeRunId == nil ? nil : .interrupt,
+            // Tells the agent that this was typed, and that Markdown shows (decision 116).
+            workContext: .forTyped(message)
         )
         if !StopCommand.isStopCommand(message) {
             history.addQuestion(message)

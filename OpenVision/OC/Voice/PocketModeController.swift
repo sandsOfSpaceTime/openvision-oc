@@ -54,6 +54,9 @@ final class PocketModeController: ObservableObject {
         static let utterance = Duration.seconds(2)
     }
 
+    /// The recognizer had no words for this many pieces of speech in a row: it may be deaf.
+    static let unheardLimit = 3
+
     /// An utterance this long that hasn't woken anything ends at the next final phrase.
     static let longUtterance = 60
 
@@ -89,6 +92,7 @@ final class PocketModeController: ObservableObject {
     @Published private(set) var bargeIns = 0
     /// Why listening last stopped.
     private(set) var lastStop: String?
+    private var trace = RecognizerTrace()
 
     let environment: PocketEnvironment
     private(set) var machine = PocketMode(isConnected: false)
@@ -103,6 +107,10 @@ final class PocketModeController: ObservableObject {
     private var isSpeechSustained = false
     /// Words of the utterance that came before the speech being followed.
     private var mark = 0
+    /// Where `mark` goes when Silero hears speech over a reply.
+    private var speechMark = SpeechMark()
+    /// Times Silero heard speech since the recognizer last had words.
+    private var unheard = 0
     /// The request comes after the wake phrase, not after `mark`.
     private var isAfterWake = false
     private var request = ""
@@ -131,6 +139,10 @@ final class PocketModeController: ObservableObject {
         self.environment = environment
         environment.recognizer.onPiece = { [weak self] in self?.heard($0) }
         environment.recognizer.onFailure = { [weak self] in self?.recognizerFailed() }
+        environment.recognizer.onChange = { [weak self] in self?.recognizerChanged(to: $0) }
+        environment.recognizer.isQuiet = { [weak self] in
+            self.map { $0.state == .armed && !$0.isSpeechOn && $0.transcript.text.isEmpty } ?? false
+        }
         environment.speaker.onStart = { [weak self] in self?.sentenceStarted($0) }
         environment.speaker.onIdle = { [weak self] in self?.speakerIsIdle() }
         environment.audio.events = PocketAudioEvents(
@@ -243,6 +255,7 @@ final class PocketModeController: ObservableObject {
         heardText = ""
         replyText = ""
         timings = TurnTimingLog()
+        trace = RecognizerTrace()
     }
 
     private func begin() async {
@@ -253,6 +266,7 @@ final class PocketModeController: ObservableObject {
         transcript = UtteranceTranscript()
         clearUtterance()
         isSpeechOn = false
+        unheard = 0
         wakes = 0
         misses = 0
         bargeIns = 0
@@ -373,10 +387,17 @@ final class PocketModeController: ObservableObject {
             cancel(.sustainedSpeech)
             isSpeechSustained = false
             startTimer(.noSpeech, Timing.noSpeech) { $0.capturedNothing() }
-        case .thinking, .followUp, .armed:
+        case .thinking, .armed:
             endUtterance()
+        case .followUp:
+            // The utterance goes on: you may have begun to speak already, and every word that comes
+            // from now on is yours. When Silero heard you begin, `mark` is there.
+            if !isSpeechOn { mark = transcript.wordCount }
+            isAfterWake = false
+            request = ""
         case .speaking:
             mark = transcript.wordCount
+            speechMark.reset(to: mark)
             isAfterWake = false
             if isSpeechOn { followSpeech() }
         case .off, .paused:
@@ -523,9 +544,12 @@ extension PocketModeController {
     /// The recognizer heard something, or revised what it heard.
     private func heard(_ piece: UtteranceTranscript.Piece) {
         guard state.isListening else { return }
+        unheard = 0
+        trace.add(piece, state: state.logName)
         let hasChanged = transcript.add(piece)
         if hasChanged {
             lastWords = now
+            if state == .speaking { speechMark.heard(transcript.wordCount, at: now) }
             follow(transcript.text)
         }
         if state == .capturing, isSettling, transcript.isSettled {
@@ -573,10 +597,25 @@ extension PocketModeController {
         for timer in [TimerName.endOfTurn, .settle, .utterance] {
             cancel(timer)
         }
-        if state == .speaking || state == .followUp {
-            mark = transcript.wordCount
-            followSpeech()
+        if state == .speaking {
+            // The recognizer can have had the first words already.
+            mark = speechMark.words(before: now - Timing.speechStartLag)
+            // Unless they were the reply's own.
+            if echoGuard.isEcho(transcript.text(afterWords: mark), at: now) { mark = transcript.wordCount }
         }
+        if state == .speaking || state == .followUp { followSpeech() }
+        unheard += 1
+        if unheard > Self.unheardLimit {
+            unheard = 0
+            environment.recognizer.speechWentUnheard()
+        }
+    }
+
+    /// Another recognizer took over, in a quiet moment or because the last one ended.
+    private func recognizerChanged(to candidate: RecognizerPlan.Candidate) {
+        guard isRunning else { return }
+        recognizerName = candidate.name
+        if state == .armed { endUtterance() }
     }
 
     private func followSpeech() {
@@ -622,6 +661,7 @@ extension PocketModeController {
         guard echoGuard.isEcho(text, at: now) else { return .words(text) }
         if !environment.audio.isVoiceProcessingOn {
             mark = transcript.wordCount
+            speechMark.reset(to: mark)
         }
         return .echo
     }
@@ -673,7 +713,13 @@ extension PocketModeController {
             request = matcher.withoutLeadingPhrase(transcript.text(afterWords: mark))
         }
         heardText = request
-        if !request.isEmpty {
+        if request.isEmpty {
+            // Its words were taken back: wait for new ones, as after the wake phrase.
+            cancel(.stuck)
+            if timers[.noSpeech] == nil {
+                startTimer(.noSpeech, Timing.noSpeech) { $0.capturedNothing() }
+            }
+        } else {
             cancel(.noSpeech)
             startTimer(.stuck, Timing.stuck) { controller in
                 controller.lastSpeechEnd = controller.lastWords
@@ -710,7 +756,8 @@ extension PocketModeController {
     }
 
     private func finishRequest() {
-        guard state == .capturing else { return }
+        // Never an empty one: `noSpeech` ends that.
+        guard state == .capturing, !request.isEmpty else { return }
         let text = request
         heardText = text
         endOfSpeech = min(lastSpeechEnd, now)
@@ -734,7 +781,8 @@ extension PocketModeController {
     private func endUtterance() {
         _ = matcher.update(transcript.text, isFinal: true, at: now, ignoresWake: true)
         misses = matcher.misses
-        transcript.startNew(at: environment.recognizer.position)
+        let start = environment.recognizer.startUtterance()
+        transcript.startNew(at: start.position, task: start.task)
         clearUtterance()
     }
 
@@ -743,6 +791,7 @@ extension PocketModeController {
             cancel(timer)
         }
         mark = 0
+        speechMark.reset(to: 0)
         isAfterWake = false
         isSettling = false
         request = ""
@@ -788,6 +837,27 @@ extension PocketModeController {
         }
         if let lastStop { lines.append("Listening last stopped: \(lastStop)") }
         lines.append("Since Pocket mode started: \(wakes) wakes, \(misses) near misses, \(bargeIns) interruptions")
-        return lines + timings.lines
+        return lines + timings.lines + trace.lines
+    }
+}
+
+/// The recognizer's last results, without their words: if the wake phrase stops working, this shows what
+/// came instead (docs/fork/DECISIONS.md 114).
+private struct RecognizerTrace {
+    private static let limit = 40
+    private static let perLine = 8
+    private var results: [String] = []
+
+    /// Such as "t3 4w final (armed)": task 3, four words.
+    mutating func add(_ piece: UtteranceTranscript.Piece, state: String) {
+        results.append("t\(piece.task) \(piece.wordCount)w\(piece.isFinal ? " final" : "") (\(state))")
+        if results.count > Self.limit { results.removeFirst() }
+    }
+
+    var lines: [String] {
+        stride(from: 0, to: results.count, by: Self.perLine).map { start in
+            (start == 0 ? "Last recognizer results: " : "") + results[start..<min(start + Self.perLine, results.count)]
+                .joined(separator: ", ")
+        }
     }
 }

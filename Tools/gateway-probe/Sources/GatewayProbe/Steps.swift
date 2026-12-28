@@ -14,6 +14,7 @@ private enum Prompt {
     static let drop = "Contract test drop turn."
     static let finishedOffline = "Contract test finished-offline turn."
     static let abort = "Contract test abort turn."
+    static let typed = "Contract test typed turn."
     static let stopWordFirst = "Contract test stop-word turn."
     static let stopWordSecond = "Contract test stop-word second turn."
     /// Only a stop word: chat.send takes it as a stop command.
@@ -46,6 +47,8 @@ extension ProbeSession {
             try await abort()
         case .stopWord:
             try await stopWord()
+        case .typed:
+            try await typed()
         case .longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset:
             try await runCaptureStep()
         case .revoke:
@@ -419,5 +422,54 @@ private extension ChatEvent {
         case .status, .error, .unknown: nil
         }
         return text?.contains(StopCommand.abortNotice) == true
+    }
+}
+
+// MARK: - Typed messages
+
+extension ProbeSession {
+    /// A message typed in the app's Chat, with its work context (docs/fork/DECISIONS.md 116): the gateway
+    /// takes it, chat.history shows only the text that was typed, and the same turn sent again doesn't run
+    /// again. A command with a work context is refused, which is why the app sends commands without one.
+    /// run.sh checks in the fake model's log that the model saw the context, once.
+    private func typed() async throws {
+        let answer = try answer()
+        try await startConnected()
+        let runId = try await sendTurn(Prompt.typed, workContext: .typedChat)
+        try checkFinal(try await ending(of: runId, within: .seconds(45)), answer: answer)
+
+        let shown = try await userMessage(of: runId)
+        guard shown == Prompt.typed else {
+            throw ProbeFailure("chat.history shows \(shown.count) characters; \(Prompt.typed.count) were typed")
+        }
+        guard let turn = lastTurn else { throw ProbeFailure("no turn to send again") }
+        guard let again = try? await client.send(turn).ack, again.runId == runId, again.status != "started" else {
+            throw ProbeFailure("the same turn sent again wasn't recognised")
+        }
+        Output.line("history shows only the typed text; the same turn again: \(again.status)")
+
+        let command = ChatTurn(
+            sessionKey: GatewayClient.defaultSessionKey, message: "/status", workContext: .typedChat
+        )
+        if (try? await client.send(command)) != nil {
+            throw ProbeFailure("a command with a work context was accepted")
+        }
+        Output.line("a command with a work context is refused")
+        await client.stop()
+    }
+
+    /// The text of the run's own user message, as chat.history gives it.
+    private func userMessage(of runId: String) async throws -> String {
+        do {
+            let history = try await client.history(limit: 20)
+            guard let message = history.messages.last(where: { $0.isTurn(of: runId) }) else {
+                throw ProbeFailure("chat.history doesn't have the typed message")
+            }
+            return message.text
+        } catch let failure as ProbeFailure {
+            throw failure
+        } catch {
+            throw ProbeFailure("chat.history failed")
+        }
     }
 }
