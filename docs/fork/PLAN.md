@@ -1,6 +1,6 @@
 # OpenVision for OpenClaw — Architecture & Build Plan
 
-As of 24 December 2026. This file is the Markdown copy of the plan doc, for Claude Code. The two diagrams are given below as Mermaid and as a table.
+As of 28 December 2026. This file is the Markdown copy of the plan doc, for Claude Code. The two diagrams are given below as Mermaid and as a table.
 
 ## 1. Purpose, scope and goals
 
@@ -353,11 +353,11 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 **Audio route**
 
-- Keep the session's category `playAndRecord`, mode `voiceChat`, with Bluetooth hands-free allowed, as upstream does. Barge-in needs Apple's echo cancellation, which removes only what its own audio engine plays: so the app turns on the engine's voice processing, and plays speech (rendered with `AVSpeechSynthesizer.write`) and earcons through that engine. As a backstop, words that are in the sentence being spoken never interrupt it, the wake phrase included (decision 104).
+- Keep the session's category `playAndRecord`, mode `voiceChat`, with Bluetooth hands-free allowed, as upstream does. One difference: ask for the phone's speaker by default only when no hands-free microphone is offered; a test switch in Voice Control puts upstream's options back (decision 121). Barge-in needs Apple's echo cancellation, which removes only what its own audio engine plays: so the app turns on the engine's voice processing, and plays speech (rendered with `AVSpeechSynthesizer.write`) and earcons through that engine. As a backstop, words that are in the sentence being spoken never interrupt it, the wake phrase included (decision 104).
 - While the mic is in use, the glasses run the Bluetooth hands-free profile: 8 kHz mono in, phone-call quality out. Don't switch to the high-quality profile for replies; every switch costs about a second of dead audio and can drop the mic.
 - Make the glasses the preferred input whenever they are connected, and show the active input on screen.
 - All engine and session work runs on one queue, off the main thread, and audio notifications are observed without making the poster wait: an engine waits for its observers, so an observer on the main queue can deadlock the app (decision 106).
-- A route notification alone never restarts the engine, because starting voice processing sets some off. Once the route has settled (0.3 s without a notification, 3 s at most), restart only if the input or output device changed or the engine stopped. After 3 quick restarts on a route, run without voice processing, and try it again at 5, 20 and 60 s while nobody is speaking (decision 107).
+- A route notification alone never restarts the engine, because starting voice processing sets some off. Once the route has settled (0.3 s without a notification, 3 s at most), restart only if the input or output device changed or the engine stopped. After 3 quick restarts on a route, run without voice processing, and try it again at 5, 20 and 60 s while nobody is speaking (decision 107). Starting voice processing on the glasses can move the route off them for a moment: give it 2 s to come back and start the same engine again, without counting that as a failure. Wait a little longer each time for a microphone that isn't ready (decision 120).
 - Pause listening when the glasses are taken off (the toolkit's worn state) and resume when they are back on, if the glasses are the microphone. The microphone stays open meanwhile and what it hears is dropped; after 10 minutes Pocket mode stops (decision 111).
 
 **Speech recognition**
@@ -379,7 +379,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 - Use upstream's Silero voice-activity detector (FluidAudio) to detect when you stop talking, with a grace period of about 0.7 s of silence in all (decision 103). Expose it in settings, because the 8 kHz route changes the timing.
 - Barge-in: while a reply plays, the recognizer keeps running. The wake phrase, or speech that lasts longer than about 600 ms, stops playback, calls `chat.abort` and starts Capturing. With voice processing on it doesn't wait for the recognizer's words; with it off it does, because the speech could be the reply itself.
-- No first words are lost: in Follow-up every word after the reply counts, and an interruption also keeps the words heard up to 1 s before the voice detector noticed it, unless they were the reply's own (decision 115). An empty request is never sent.
+- No first words are lost: in Follow-up every word after the reply counts, and an interruption keeps everything from the moment you began to speak, pauses of up to 1.5 s included, with the words heard up to 1 s before the voice detector noticed it (decision 115). Only words before your first one that were being played when they were heard are left out, by the synthesizer's word markers and the player's position (decision 119). A request without a letter or a digit is never sent (decision 118).
 - Stop commands: a request that is only one of OpenClaw's stop words ("stop", "exit", "please stop" and others, ported from its code at `.openclaw-version`) is a command, not a question. It aborts the active run with `chat.abort` and sends nothing (decision 51).
 
 **Speaking the reply**
@@ -545,6 +545,7 @@ OpenVision/OC/                    all new app code for the fork
     SpeechModels.swift            speech models: status, download, reservations
     VoiceAudio.swift              microphone, speech and earcons: when the engine restarts
     VoiceEngine.swift             the audio engine and session, on their own queue
+    PocketAudioSession+Live.swift the real session: its options, and the glasses as input
     PocketSurroundings.swift      glasses, app on screen, "Tap to resume", background time
     AudioNotifications.swift      audio notifications, observed without waiting
     SentenceSpeaker.swift         TTS queue
@@ -1212,7 +1213,7 @@ build can pass.
 
 - Goal: hands-free with the phone locked in a pocket, recovering from calls, Siri and "Hey Meta", with a tap to resume when iOS won't give the microphone back.
 - Done when (gate 3): D5 to D11, D14 and D15 pass, and section 1's targets for latency, 30 minutes in a pocket and false wakes are met.
-- Status: under way. Its audio fixes, PR #15 (fix-audio-restarts), merged on 24 December 2026. Build 2.14.0 (7.3), from commit `edc7d94`, passed D3 and D36 that day: no freezes, and voice processing came back after every route change. D35 failed: "Hey Jarvis" woke Pocket mode only once per start, on the phone's microphone and with the glasses, while the older recognizer stood in for the new ones. D30 and D34 failed: typed answers came back as plain as spoken ones. fix-voice-turns fixes those next, then s3.3-pocket follows.
+- Status: under way. Its audio fixes, PR #15 (fix-audio-restarts), merged on 24 December 2026. Build 2.14.0 (7.3), from commit `edc7d94`, passed D3 and D36 that day: no freezes, and voice processing came back after every route change. D35 failed: "Hey Jarvis" woke Pocket mode only once per start, on the phone's microphone and with the glasses, while the older recognizer stood in for the new ones. D30 and D34 failed: typed answers came back as plain as spoken ones. fix-voice-turns, PR #17, fixed those and merged on 28 December. Its build 2.14.0 (8.5), from commit `fe26b19`, passed D3, D30, D33, D34 and D35 that day: "Hey Jarvis" woke it every time. D32 failed: Dictation worked, but the older recognizer closed the app as soon as it heard the wake phrase. D36 failed on its last check: no freeze, but voice processing stayed off after the glasses came back. "Stop" was once sent as only its full stop, and an interruption lost its first words. PR #16 (s3.3-pocket) now contains fix-voice-turns and fixes these (decisions 118 to 121); its build has yet to pass gate 3.
 
 ```
 Read CLAUDE.md and docs/fork/PLAN.md sections 7, 8 ("Device state you'll
