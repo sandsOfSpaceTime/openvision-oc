@@ -22,7 +22,8 @@ struct PocketModeTests {
 
     static let events: [Event] = [
         .start, .stop, .wake, .speechStarted, .speechEnded(request: question), .speechEnded(request: "  "),
-        .speechEnded(request: "Stop."), .stopCommand, .firstSentence, .replyEnded, .replyFailed(message: error),
+        .speechEnded(request: "Stop."), .speechEnded(request: "."), .stopCommand, .firstSentence, .replyEnded,
+        .replyFailed(message: error),
         .bargeIn, .interruptionBegan, .interruptionEnded, .microphoneRefused, .glassesOff, .glassesOn,
         .microphoneReturned, .microphoneMoved, .connectionLost, .connectionRestored, .timeout(.stillWorking),
         .timeout(.giveUp), .timeout(.followUp), .timeout(.longInterruption), .timeout(.glassesOff)
@@ -80,6 +81,7 @@ struct PocketModeTests {
             actions: thinkingTimers, connected: false
         ),
         Row(from: .capturing, event: .speechEnded(request: "  "), next: .armed, actions: []),
+        Row(from: .capturing, event: .speechEnded(request: "."), next: .armed, actions: []),
         Row(from: .capturing, event: .speechEnded(request: "Stop."), next: .armed, actions: [.abortRun]),
         Row(from: .capturing, event: .stopCommand, next: .armed, actions: [.abortRun]),
         Row(from: .capturing, event: .interruptionBegan, next: .paused(.interruption), actions: pause),

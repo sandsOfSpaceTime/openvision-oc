@@ -66,6 +66,16 @@ private final class FakeEngines: RecognizerEngines {
 
     /// Engines that don't start.
     var broken: Set<RecognizerPlan.Engine> = []
+    /// Holds every start until `letOpen`.
+    var isSlow = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var isOpening: Bool { !held.isEmpty }
+    func letOpen() {
+        isSlow = false
+        held.forEach { $0.resume() }
+        held = []
+    }
+
     /// Engines whose start never ends.
     var hanging: Set<RecognizerPlan.Engine> = []
     private(set) var sessions: [Session] = []
@@ -78,9 +88,112 @@ private final class FakeEngines: RecognizerEngines {
     ) async throws -> any RecognizerSession {
         if hanging.contains(candidate.engine) { try await Task.sleep(for: .seconds(3_600)) }
         if broken.contains(candidate.engine) { throw Broken() }
+        if isSlow { await withCheckedContinuation { held.append($0) } }
         let session = Session(events)
         sessions.append(session)
         return session
+    }
+}
+
+/// SFSpeechRecognizer's tasks, answered by the tests.
+@MainActor
+private final class FakeSpeechTasks: SpeechTasks {
+    final class Work: SpeechTask, @unchecked Sendable {
+        private let lock = NSLock()
+        private var state = (buffers: 0, hasEnded: false, isCancelled: false)
+        let onResult: @MainActor (SpeechTaskResult) -> Void
+
+        init(_ onResult: @escaping @MainActor (SpeechTaskResult) -> Void) { self.onResult = onResult }
+
+        var buffers: Int { lock.withLock { state.buffers } }
+        var hasEnded: Bool { lock.withLock { state.hasEnded } }
+        func append(_ buffer: AVAudioPCMBuffer) { lock.withLock { state.buffers += 1 } }
+        func endAudio() { lock.withLock { state.hasEnded = true } }
+        func cancel() { lock.withLock { state.isCancelled = true } }
+    }
+
+    private(set) var all: [Work] = []
+
+    func begin(vocabulary: [String], onResult: @escaping @MainActor (SpeechTaskResult) -> Void) -> any SpeechTask {
+        let work = Work(onResult)
+        all.append(work)
+        return work
+    }
+}
+
+/// The older recognizer's session (build 8.5 crashed in it).
+@MainActor
+final class DeviceSpeechSessionTests: XCTestCase {
+    private let tasks = FakeSpeechTasks()
+    private let inlet = AudioInlet()
+    private var pieces: [UtteranceTranscript.Piece] = []
+    private var ends = 0
+    private var lastTask = 0
+    private var session: DeviceSpeechSession!
+
+    override func setUp() async throws {
+        session = DeviceSpeechSession(tasks: tasks, phrases: ["Hey Jarvis"], inlet: inlet, events: RecognizerEvents(
+            piece: { [weak self] in self?.pieces.append($0) },
+            ended: { [weak self] in self?.ends += 1 },
+            nextTask: { [weak self] in
+                self?.lastTask += 1
+                return self?.lastTask ?? 0
+            }
+        ))
+        session.connect()
+    }
+
+    override func tearDown() async throws {
+        session.stop()
+        session = nil
+    }
+
+    private func feed(_ seconds: Double) throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        inlet.feed(try XCTUnwrap(AVAudioPCMBuffer.silence(seconds, format: format)))
+    }
+
+    func testTheWakePhraseThenItsEndThenTheRequest() async throws {
+        try feed(1)
+        tasks.all[0].onResult(.init(text: "Hey Jarvis"))
+        // Speech ended: build 8.5 crashed here, each time.
+        session.finalize()
+        XCTAssertEqual(tasks.all.count, 2)
+        XCTAssertTrue(tasks.all[0].hasEnded)
+        try feed(1)
+        XCTAssertEqual(tasks.all[1].buffers, 1, "the new task hears what comes next")
+        tasks.all[0].onResult(.init(text: "Hey Jarvis.", isFinal: true))
+        tasks.all[1].onResult(.init(text: "What time is it"))
+        session.finalize()
+        tasks.all[1].onResult(.init(text: "What time is it?", isFinal: true))
+        XCTAssertEqual(pieces.map(\.text), ["Hey Jarvis", "Hey Jarvis.", "What time is it", "What time is it?"])
+        XCTAssertEqual(pieces.map(\.task), [1, 1, 2, 2])
+        XCTAssertEqual(pieces[1].end, .seconds(1), "it ended where the next one began")
+        XCTAssertEqual(pieces[3].end, .seconds(2))
+        XCTAssertEqual(ends, 0)
+    }
+
+    /// With the glasses off the microphone is muted, for up to ten minutes.
+    func testWithoutSoundItWaitsInsteadOfGivingUp() async throws {
+        for _ in 0..<20 {
+            tasks.all.last?.onResult(.init(hasFailed: true))
+        }
+        XCTAssertEqual(ends, 0)
+        try feed(0.1)
+        for _ in 0..<20 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(20))
+        try feed(0.1)
+        XCTAssertEqual(tasks.all.last?.buffers, 1, "it hears again when the sound is back")
+        tasks.all.last?.onResult(.init(text: "Hey Jarvis"))
+        XCTAssertEqual(pieces.last?.text, "Hey Jarvis")
+    }
+
+    func testATaskThatKeepsFailingWithSoundEndsIt() async throws {
+        for _ in 0..<5 {
+            try feed(0.1)
+            tasks.all.last?.onResult(.init(hasFailed: true))
+        }
+        XCTAssertEqual(ends, 1)
     }
 }
 
@@ -201,6 +314,28 @@ final class OnDeviceRecognizerTests: XCTestCase {
         XCTAssertEqual(changes, [Self.speech])
         XCTAssertTrue(older.isStopped)
         XCTAssertEqual(engines.sessions.last?.isConnected, true)
+    }
+
+    /// Pocket mode pauses, or the glasses come off, while the better one is opening.
+    func testABetterRecognizerThatIsOpeningWaitsForAPauseToEnd() async throws {
+        assets.answer = .failingDownload
+        engines.broken = [.speechTranscriber, .dictationTranscriber]
+        _ = try await start()
+        let older = try XCTUnwrap(engines.sessions.last)
+        engines.broken = []
+        engines.isSlow = true
+        assets.installed = [Self.speech]
+        await pass(.seconds(40)) { engines.isOpening }
+        XCTAssertTrue(engines.isOpening)
+        isQuiet = false
+        engines.letOpen()
+        await pass(.seconds(60))
+        XCTAssertEqual(changes, [])
+        XCTAssertFalse(older.isStopped)
+        XCTAssertEqual(engines.sessions.last?.isConnected, false)
+        isQuiet = true
+        await pass(.seconds(3)) { !changes.isEmpty }
+        XCTAssertEqual(changes, [Self.speech])
     }
 
     func testItNeverComesBackOnADoubt() async throws {

@@ -353,8 +353,11 @@ final class PocketModeController: ObservableObject {
         inputName = environment.audio.inputName
     }
 
-    // MARK: - The state machine
+}
 
+// MARK: - The state machine
+
+extension PocketModeController {
     func handle(_ event: PocketMode.Event) {
         let old = machine.state
         let actions = machine.handle(event)

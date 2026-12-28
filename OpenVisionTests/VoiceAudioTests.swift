@@ -66,7 +66,52 @@ private final class EngineLab: @unchecked Sendable {
         var refusals = 0
         var refusesAll = false
         var isHandsFree = false
+        /// Starts with voice processing on the glasses that throw the route onto the phone for a moment
+        /// and stop the engine, as iOS did in build 8.5.
+        var flickers = 0
+        /// Moments (of 100 ms) until the glasses' microphone can be opened.
+        var notReady = 0
         var postsChangeAtStart = false
+    }
+
+    /// Starts with voice processing that fail for a reason of their own.
+    private struct Refused: Error {}
+
+    private static let glasses = AudioRestartPolicy.Devices(input: "glasses", output: "glasses")
+    private static let phone = AudioRestartPolicy.Devices(input: "phone", output: "speaker")
+    /// Moments the route has been away from the glasses.
+    private var away: Int?
+
+    func moveToGlasses() {
+        set {
+            $0.devices = Self.glasses
+            $0.isHandsFree = true
+        }
+    }
+
+    /// 100 ms pass. True when the route changed.
+    func tick() -> Bool {
+        lock.withLock {
+            state.notReady = max(0, state.notReady - 1)
+            guard let moments = away else { return false }
+            away = moments + 1
+            if moments == 3 {
+                state.devices = Self.glasses
+                state.isHandsFree = true
+                away = nil
+            }
+            return moments == 0 || moments == 3
+        }
+    }
+
+    /// Only with the lock.
+    private func flicker() {
+        guard state.isHandsFree, state.flickers > 0 else { return }
+        state.flickers -= 1
+        state.devices = Self.phone
+        state.isHandsFree = false
+        running = nil
+        away = 0
     }
 
     var counts: Counts { lock.withLock { state } }
@@ -80,12 +125,14 @@ private final class EngineLab: @unchecked Sendable {
             state.builds.append(voiceProcessing)
             if Thread.isMainThread { state.workOnMain += 1 }
             if state.refusesAll { throw VoiceAudioError.noMicrophone }
+            if state.isHandsFree, state.notReady > 0 { throw VoiceAudioError.noMicrophone }
             if voiceProcessing, state.refusals > 0 {
                 state.refusals -= 1
-                throw VoiceAudioError.noMicrophone
+                throw Refused()
             }
             running = ObjectIdentifier(engine)
             latest = engine
+            if voiceProcessing { flicker() }
         }
         return engine
     }
@@ -96,6 +143,7 @@ private final class EngineLab: @unchecked Sendable {
         lock.withLock {
             state.startsAgain += 1
             running = ObjectIdentifier(engine)
+            if engine.isVoiceProcessingOn { flicker() }
         }
     }
 
@@ -165,6 +213,7 @@ final class VoiceAudioTests: XCTestCase {
         var left = duration
         while left > .zero {
             await breathe()
+            if lab.tick() { changeRoute() }
             clock.advance(by: .milliseconds(100))
             left -= .milliseconds(100)
         }
@@ -391,5 +440,81 @@ final class VoiceAudioTests: XCTestCase {
         await pass(.seconds(2))
         XCTAssertEqual(lab.counts.builds.count, builds + 1)
         XCTAssertTrue(audio.isVoiceProcessingOn)
+    }
+
+    // MARK: The glasses' flicker (build 8.5)
+
+    /// 14:20: every start with voice processing threw the route off the glasses for a moment.
+    func testVoiceProcessingsOwnRouteChangeIsNotAFailure() async throws {
+        lab.moveToGlasses()
+        lab.set { $0.flickers = 3 }
+        try await start()
+        for _ in 0..<40 {
+            await pass(.milliseconds(100))
+            XCTAssertTrue(audio.usesGlasses, "glasses that come off now must still pause")
+        }
+        XCTAssertTrue(audio.isVoiceProcessingOn)
+        XCTAssertTrue(lab.engine?.isRunning ?? false)
+        XCTAssertFalse(lab.counts.builds.contains(false))
+        XCTAssertEqual(glassesLost, 0, "they never went")
+    }
+
+    /// 14:20 again: the glasses come back to a phone that listens.
+    func testVoiceProcessingComesBackWithTheGlasses() async throws {
+        try await start()
+        await pass(.seconds(3))
+        lab.moveToGlasses()
+        lab.set { $0.flickers = 3 }
+        changeRoute()
+        await pass(.seconds(8))
+        XCTAssertTrue(audio.isVoiceProcessingOn)
+        XCTAssertTrue(audio.usesGlasses)
+        XCTAssertFalse(lab.counts.builds.contains(false))
+    }
+
+    /// 15:12: three starts within 1.4 s, before the glasses' microphone was ready.
+    func testGlassesThatAreNotReadyYetKeepVoiceProcessing() async throws {
+        try await start()
+        await pass(.seconds(3))
+        lab.moveToGlasses()
+        lab.set { $0.notReady = 18 }
+        changeRoute()
+        await pass(.seconds(4))
+        XCTAssertTrue(audio.isVoiceProcessingOn)
+        XCTAssertFalse(lab.counts.builds.contains(false))
+        XCTAssertEqual(failures, 0)
+    }
+
+    func testARetrySurvivesItsOwnRouteChange() async throws {
+        lab.moveToGlasses()
+        lab.set { $0.refusals = 4 }
+        isQuiet = false
+        let starting = Task { try await self.start() }
+        await pass(.seconds(3))
+        try await starting.value
+        XCTAssertFalse(audio.isVoiceProcessingOn)
+        lab.set {
+            $0.refusals = 0
+            $0.flickers = 1
+        }
+        isQuiet = true
+        await pass(.seconds(9))
+        XCTAssertTrue(audio.isVoiceProcessingOn)
+        XCTAssertEqual(glassesLost, 0)
+    }
+
+    func testGlassesThatReallyGoWhileVoiceProcessingStartsAreLost() async throws {
+        lab.moveToGlasses()
+        try await start()
+        lab.set {
+            $0.devices = .init(input: "phone", output: "speaker")
+            $0.isHandsFree = false
+        }
+        lab.kill()
+        changeRoute()
+        await pass(.seconds(4))
+        XCTAssertFalse(audio.usesGlasses)
+        XCTAssertEqual(glassesLost, 1)
+        XCTAssertTrue(lab.engine?.isRunning ?? false)
     }
 }

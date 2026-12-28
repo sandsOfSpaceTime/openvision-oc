@@ -65,4 +65,22 @@ struct UtteranceTranscriptTests {
         transcript.add(piece("Thank you", 900, 1_600))
         #expect(transcript.text == "Thank you")
     }
+
+    @Test func aResultWithOnlyPunctuationNeverReplacesWords() {
+        // Build 8.5: "Stop", and then a final result that was only its full stop.
+        var transcript = UtteranceTranscript()
+        transcript.add(piece("Stop", 0, 400))
+        transcript.add(piece(".", 0, 500, final: true))
+        #expect(transcript.text == "Stop")
+        #expect(transcript.isSettled)
+    }
+
+    @Test func aLatePunctuationOnlyResultDoesNotBringOldWordsBack() {
+        var transcript = UtteranceTranscript()
+        transcript.add(piece("Hey Jarvis stop", 0, 1_000))
+        transcript.startNew(at: .milliseconds(1_500))
+        transcript.add(piece(".", 0, 1_100))
+        transcript.add(piece("Hey Jarvis stop and go", 0, 2_500))
+        #expect(transcript.text == "and go")
+    }
 }

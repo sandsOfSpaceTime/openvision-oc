@@ -97,6 +97,40 @@ final class PocketInterruptionTests: XCTestCase {
         XCTAssertEqual(rig.speaker.spoken, ["Listening again."])
     }
 
+    /// Both kinds of recognizer: the older one starts a new task for each utterance.
+    func testAPauseStartsTheTranscriptAfresh() async throws {
+        for hasTasks in [true, false] {
+            rig.recognizer.hasTasks = hasTasks
+            _ = try await rig.armed()
+            rig.audio.events.speechStarted()
+            rig.hear("Hey")
+            let utterances = rig.recognizer.utterances
+            rig.audio.events.interruptionBegan()
+            XCTAssertEqual(rig.recognizer.utterances, utterances + 1, "at the pause")
+            // Late, from before the call.
+            rig.hear("Hey Jarvis call home")
+            rig.audio.events.interruptionEnded()
+            await rig.eventually("armed") { pocketMode.state == .armed }
+            await rig.pass(.seconds(1))
+            XCTAssertEqual(pocketMode.wakes, 0)
+            XCTAssertEqual(pocketMode.heardText, "")
+            pocketMode.stop(.button)
+            await rig.settle()
+        }
+    }
+
+    func testABetterRecognizerNeverTakesOverWhilePaused() async throws {
+        wear(true)
+        _ = try await rig.armed()
+        XCTAssertTrue(rig.recognizer.isQuiet())
+        wear(false)
+        XCTAssertFalse(rig.recognizer.isQuiet(), "glasses off")
+        wear(true)
+        XCTAssertTrue(rig.recognizer.isQuiet())
+        rig.audio.events.interruptionBegan()
+        XCTAssertFalse(rig.recognizer.isQuiet(), "a call")
+    }
+
     // MARK: The glasses
 
     func testGlassesOffPausesAndOnGoesOn() async throws {

@@ -24,4 +24,19 @@ final class PocketVoiceUITests: OpenVisionUITestCase {
         XCTAssertTrue(element("voice.problem").waitForExistence(timeout: 5), "it says to pair first")
         XCTAssertEqual(element("voice.state").label, "Off")
     }
+
+    func testTheRecognizerSaysWhenAChangeApplies() async throws {
+        dismissSystemAlerts()
+        openSettings()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Voice Control")).firstMatch
+        for _ in 0..<4 where !row.waitForExistence(timeout: 3) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(row.exists)
+        dismissSystemAlerts()
+        row.tap()
+        XCTAssertTrue(scrollDown(to: "voice.recognizer"))
+        let note = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "A change applies the next time you start Pocket mode.")
+        ).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+    }
 }

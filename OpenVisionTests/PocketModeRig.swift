@@ -25,6 +25,7 @@ final class FakeRecognizer: PocketRecognizer {
     private(set) var phrases: [String] = []
     private(set) var isRunning = false
     private(set) var finalizations = 0
+    private(set) var utterances = 0
 
     func start(
         _ preference: RecognizerPlan.Preference, phrases: [String], onStatus: @escaping @MainActor (String?) -> Void
@@ -40,6 +41,7 @@ final class FakeRecognizer: PocketRecognizer {
         if hasTasks { task += 1 }
     }
     func startUtterance() -> UtteranceStart {
+        utterances += 1
         if hasTasks { task += 1 }
         return UtteranceStart(position: now(), task: hasTasks ? task : nil)
     }
