@@ -47,8 +47,8 @@ final class GlassesManager: ObservableObject {
     /// Error message for UI display
     @Published var errorMessage: String?
 
-    /// OpenVision OC: the device session's state, for Diagnostics.
-    @Published private(set) var sessionState: DeviceSessionState?
+    /// OpenVision OC: the device session's state, for Diagnostics. PhotoCapture sets it for its own session.
+    @Published var sessionState: DeviceSessionState?
 
     /// OpenVision OC: a problem no retry can fix (the glasses need a newer toolkit). While set, no
     /// session is started; it clears when the app is relaunched.
@@ -268,6 +268,9 @@ final class GlassesManager: ObservableObject {
             return
         }
 
+        // OpenVision OC: only one device session can exist.
+        await PhotoCapture.shared.release()
+
         OCLog.info(.glasses, "Starting camera stream for device: \(deviceId, privacy: .private)")
 
         // Diagnostic (issue #55 follow-up): the SDK's own verdict on whether it can drive
@@ -428,7 +431,7 @@ final class GlassesManager: ObservableObject {
     // MARK: - Problems (OpenVision OC)
 
     /// Logs and counts a problem; with `show`, puts its message on screen as errorMessage.
-    private func report(_ problem: GlassesProblem, while doing: String, show: Bool = true) {
+    func report(_ problem: GlassesProblem, while doing: String, show: Bool = true) {
         OCLog.count(problem: problem.kind)
         OCLog.error(.glasses, "Problem while \(doing, privacy: .public): \(problem.kind, privacy: .public)")
         if problem.isTerminal {

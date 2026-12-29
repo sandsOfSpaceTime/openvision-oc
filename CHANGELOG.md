@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 4.1 · Photos and glasses state (2026-12-29)
+
+#### Added
+- "Hey Jarvis, what am I looking at?" says "Taking a photo", takes one with the glasses and sends it with your question. Upstream's phrases work, and Voice Control has a list for your own (decision 127)
+- The toolkit's standalone photo, with a short stream when that fails; the glasses' session is paused between photos (decision 128)
+- Diagnostics shows how each photo was taken, how long it took and its size
+- A photo the glasses refuse is explained in full, and Pocket mode goes on listening (decision 129)
+- Photos are made small enough for OpenClaw, and stay in memory unless you turn on "Save photos" (decision 130)
+- UI tests that take photos with mock glasses, device tests D42 to D45, and decisions 123 to 131
+- `testflight.yml` builds a branch when started by hand, so a pull request can be tried on the phone before it is merged (decision 124)
+
+#### Changed
+- `ci.yml`'s macOS job no longer runs on pushes to `main`, only weekly and by hand (decision 123)
+
+#### Fixed (from build 9.1's device tests)
+- The wake phrase in the middle of a request threw away what came before it (decision 125)
+- Glasses that wrongly said "not worn" kept Pocket mode paused: "Hey Jarvis" now wakes it, and a "not worn" shorter than 2 s is ignored (decision 126)
+
 ### Session 3.3 · Pocket mode with the phone locked (2026-12-28)
 
 #### Added

@@ -34,6 +34,7 @@ extension PocketEnvironment {
                 addQuestion: { ConversationManager.shared.addUserMessage($0) },
                 addReply: { ConversationManager.shared.addAssistantMessage($0) }
             ),
+            camera: PhotoCapture.shared,
             surroundings: .live()
         )
     }

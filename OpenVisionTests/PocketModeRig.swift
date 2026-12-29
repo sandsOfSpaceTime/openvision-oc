@@ -133,11 +133,40 @@ final class FakeSpeaker: PocketSpeaker {
 }
 
 @MainActor
+final class FakeCamera: PocketCamera {
+    var problem: GlassesProblem?
+    var data = Data()
+    /// Set to hold a photo until `letGo`.
+    var isSlow = false
+    private(set) var asked = 0
+    private(set) var cancelled = 0
+    private(set) var releases = 0
+    private(set) var saved: [Data] = []
+
+    func takePhoto() async throws -> GlassesPhoto {
+        asked += 1
+        while isSlow {
+            do {
+                try await Task.sleep(for: .milliseconds(1))
+            } catch {
+                cancelled += 1
+                throw error
+            }
+        }
+        if let problem { throw problem }
+        return GlassesPhoto(data: data, path: .standalone, isNewSession: asked == 1, captureToJPEG: .seconds(1))
+    }
+    func release() async { releases += 1 }
+    func save(_ photo: Data) async throws { saved.append(photo) }
+}
+
+@MainActor
 final class PocketRig {
     let gateway = GatewayRig()
     let recognizer = FakeRecognizer()
     let audio = FakeAudio()
     let speaker = FakeSpeaker()
+    let camera = FakeCamera()
     var settings = PocketVoiceSettings()
     var permissionProblem: String?
     let glasses = PassthroughSubject<GlassesReading, Never>()
@@ -168,6 +197,7 @@ final class PocketRig {
                 addQuestion: { [unowned self] in self.questions.append($0) },
                 addReply: { [unowned self] in self.answers.append($0) }
             ),
+            camera: camera,
             surroundings: PocketSurroundings(
                 glasses: glasses.eraseToAnyPublisher(),
                 isOnScreen: { [unowned self] in self.isOnScreen },

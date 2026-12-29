@@ -532,6 +532,12 @@ extension GatewayService {
         target?.sessionKey ?? environment.settings.gatewaySessionKey
     }
 
+    /// How big a photo may be, from the last hello-ok.
+    var photoLimits: PhotoLimits {
+        guard case .connected(let connection) = state else { return .unknown }
+        return PhotoLimits(connection.policy)
+    }
+
     /// Sends one turn. When the connection drops before the answer, it sends the same turn once
     /// connected again: its idempotency key makes the gateway run it once (D13).
     func send(_ turn: ChatTurn, from origin: TurnOrigin) async throws(GatewayClientError) -> ChatSendReply {

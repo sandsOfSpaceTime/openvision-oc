@@ -9,6 +9,7 @@ import SwiftUI
 struct PocketVoiceSettingsView: View {
     @EnvironmentObject private var settingsManager: SettingsManager
     @State private var voiceName = ""
+    @State private var photoProblem: String?
 
     private var voice: Binding<PocketVoiceSettings> { $settingsManager.settings.pocketVoice }
 
@@ -43,6 +44,23 @@ struct PocketVoiceSettingsView: View {
                      + "Dictation listens for them and for the wake phrase. Separate the words with commas. "
                      + "Older recognizer is only for testing the one that stands in when the newer ones don't start. "
                      + "Diagnostics shows which one ran and how fast it was.")
+            }
+
+            Section {
+                TextField("More phrases", text: voice.photoPhrases, axis: .vertical)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("voice.photoPhrases")
+                Toggle("Save photos", isOn: savesPhotos)
+                    .accessibilityIdentifier("voice.savesPhotos")
+                if let photoProblem {
+                    Text(photoProblem).font(.footnote).foregroundStyle(.orange)
+                }
+            } header: {
+                Text("Photos")
+            } footer: {
+                Text("\"Take a photo\", \"what am I looking at\" and \"look at this\" always take one. Add more, "
+                     + "separated by commas. \"Read this\" counts only at the end of a request. Save photos adds each "
+                     + "one to your photo library; without it they are only sent to your agent.")
             }
 
             Section {
@@ -96,6 +114,22 @@ struct PocketVoiceSettingsView: View {
         .onAppear {
             let picked = settingsManager.settings.selectedVoiceIdentifier
             voiceName = AppleSpeechRenderer.bestVoice(picked: picked)?.name ?? "None"
+        }
+    }
+
+    /// Asks for the library when it is turned on, not in the middle of a photo.
+    private var savesPhotos: Binding<Bool> {
+        Binding {
+            settingsManager.settings.pocketVoice.savesPhotos
+        } set: { isOn in
+            settingsManager.settings.pocketVoice.savesPhotos = isOn
+            photoProblem = nil
+            guard isOn else { return }
+            Task {
+                guard await !PhotoLibrary.mayAdd() else { return }
+                settingsManager.settings.pocketVoice.savesPhotos = false
+                photoProblem = PhotoLibrary.NotAllowed().localizedDescription
+            }
         }
     }
 

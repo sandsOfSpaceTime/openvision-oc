@@ -370,6 +370,19 @@ extension PocketModeTests {
         #expect(mode.state == .armed)
     }
 
+    @Test("A refused photo is explained, the question isn't sent, and an earlier run is still known", arguments: [
+        true, false
+    ])
+    func photoRefused(hadRun: Bool) {
+        var mode = Self.machine(.thinking(unsent: nil))
+        #expect(mode.handle(.photoRefused(message: "Too hot.", hadRun: hadRun)) == [
+            .cancelTimers, .play(.error), .speak("Too hot.")
+        ])
+        #expect(mode.state == .armed)
+        #expect(mode.runInProgress == hadRun)
+        #expect(mode.handle(.photoRefused(message: "Late.", hadRun: false)).isEmpty)
+    }
+
     // MARK: A worn state that is wrong (decision 126)
 
     /// Woken while the glasses said they were off.

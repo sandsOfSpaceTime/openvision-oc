@@ -422,6 +422,7 @@ Session 1.3 upgraded the Meta toolkit from 0.9.0 to 1.1.1 (decision 69), pinned 
 
 **Photos**
 
+- As built: decisions 127 to 130. The order of attempts is OVCore's `PhotoAttempt`.
 - Primary: the toolkit's standalone photo capture (`Camera.photo`, experimental in 1.0), which needs no running video stream. Fallback: upstream's path, a short stream and a live frame (`freshLiveFrame()`), because upstream found the one-shot `capturePhoto` unreliable on these glasses with 0.9.0. Session 1.3's D25 note in `DEVICE-TESTS.md` records whether `capturePhoto` works on 1.1.1.
 - Camera link: Bluetooth Classic (decision 72). Wi-Fi gives the camera more bandwidth, but the phone then joins a network the glasses host, and a third-party guide reports about 10 s more before the first frame and the phone's internet moving to mobile data while it's joined, which the Tailscale connection would feel. A build carries one link or the other. Session 4.1 measures a photo over Bluetooth and changes the link only if Bluetooth falls short.
 - A photo is taken only when you ask. Upstream's photo-intent phrases ("what am I looking at", "read this", "look at this") are extended with your own, and a spoken "taking a photo" plays first, so the camera LED is never a surprise.
@@ -551,7 +552,9 @@ OpenVision/OC/                    all new app code for the fork
     SentenceSpeaker.swift         TTS queue
     PocketVoiceView.swift         the Voice tab, with its settings screen
   Glasses/
-    PhotoCapture.swift            standalone photo, stream fallback
+    PhotoCapture.swift            the camera's session: resume, start, pause, end
+    PhotoRun.swift                one photo: standalone, stream fallback
+    PocketCamera.swift            resizing, and saving when it's turned on
     GlassesStateMonitor.swift     battery, worn, thermal
   Diagnostics/                    redacted rolling log, export, counters
   Security/SecretStore.swift      the only code that touches the Keychain

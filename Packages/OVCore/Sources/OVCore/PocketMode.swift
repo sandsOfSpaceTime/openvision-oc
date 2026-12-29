@@ -109,6 +109,9 @@ public struct PocketMode: Sendable, Equatable {
         case replyEnded
         /// The reply ended with an error.
         case replyFailed(message: String?)
+        /// The request needed a photo and there is none, so it wasn't sent. `hadRun` is what the send said:
+        /// an earlier run was still going.
+        case photoRefused(message: String, hadRun: Bool)
         /// Speech of more than about 600 ms while a reply plays.
         case bargeIn
         case interruptionBegan
@@ -144,6 +147,8 @@ public struct PocketMode: Sendable, Equatable {
         case stopPlayback
         /// Speak a short version of the gateway's error message.
         case speakError(String?)
+        /// Speak all of it.
+        case speak(String)
         case startTimer(Timer, Duration)
         case cancelTimers
         /// "Listening stopped. Tap to resume."
@@ -195,7 +200,7 @@ public struct PocketMode: Sendable, Equatable {
             lifecycle(event)
         case .wake, .speechStarted, .speechEnded, .stopCommand, .bargeIn:
             listening(event)
-        case .firstSentence, .replyEnded, .replyFailed, .timeout:
+        case .firstSentence, .replyEnded, .replyFailed, .photoRefused, .timeout:
             reply(event)
         case .interruptionBegan, .interruptionEnded, .microphoneReturned, .glassesOff, .glassesOn:
             pausing(event)
@@ -276,6 +281,9 @@ extension PocketMode {
         case let (.replyFailed(message), .speaking):
             runInProgress = false
             return move(to: .armed, [.play(.error), .speakError(message)])
+        case let (.photoRefused(message, hadRun), .thinking(unsent: nil)):
+            runInProgress = hadRun
+            return move(to: .armed, [.cancelTimers, .play(.error), .speak(message)])
         case (.replyEnded, _), (.replyFailed, _):
             // A run the app stopped waiting for ended: only the flag changes.
             runInProgress = false

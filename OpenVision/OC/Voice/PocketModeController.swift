@@ -22,6 +22,7 @@ struct PocketEnvironment {
     /// Asks for the microphone and speech recognition. Returns what's missing, for the screen.
     var permissionProblem: @MainActor () async -> String?
     var history: GatewayChat.History
+    var camera: any PocketCamera
     var surroundings = PocketSurroundings()
     /// Nil asks the gateway.
     var isPaired: (@MainActor () -> Bool)?
@@ -82,7 +83,7 @@ final class PocketModeController: ObservableObject {
     @Published private(set) var state = PocketMode.State.off
     /// True from Start until it listens.
     @Published private(set) var isStarting = false
-    @Published private(set) var problem: String?
+    @Published var problem: String?
     /// What starting waits for, such as a download.
     @Published private(set) var status: String?
     @Published private(set) var inputName = ""
@@ -94,6 +95,8 @@ final class PocketModeController: ObservableObject {
     // MARK: For Diagnostics
 
     @Published var timings = TurnTimingLog()
+    /// The newest photos.
+    @Published var photos: [PhotoRecord] = []
     @Published private(set) var wakes = 0
     @Published private(set) var misses = 0
     @Published private(set) var bargeIns = 0
@@ -103,7 +106,7 @@ final class PocketModeController: ObservableObject {
 
     let environment: PocketEnvironment
     private(set) var machine = PocketMode(isConnected: false)
-    private var settings = PocketVoiceSettings()
+    private(set) var settings = PocketVoiceSettings()
     private var matcher = WakePhraseMatcher()
     var echoGuard = EchoGuard(phrase: PocketVoiceSettings.defaultWakePhrase)
 
@@ -138,6 +141,8 @@ final class PocketModeController: ObservableObject {
     var stoppedTurns: Set<String> = []
     /// When you stopped talking, for the request being sent.
     var endOfSpeech = Duration.zero
+    /// The photo a request waits for, until the request is sent.
+    var photoTask: Task<Void, Never>?
 
     private var timers: [TimerName: Task<Void, Never>] = [:]
     private var startTask: Task<Void, Never>?
@@ -272,6 +277,7 @@ final class PocketModeController: ObservableObject {
         heardText = ""
         replyText = ""
         timings = TurnTimingLog()
+        photos = []
         trace = RecognizerTrace()
     }
 
@@ -334,6 +340,7 @@ final class PocketModeController: ObservableObject {
         environment.audio.stop(playing: cue)
         environment.recognizer.stop()
         environment.gateway.isVoiceSessionActive = false
+        Task { await environment.camera.release() }
         recognizerName = nil
         inputName = ""
     }
@@ -401,6 +408,7 @@ extension PocketModeController {
     }
 
     private func entered(_ state: PocketMode.State) {
+        if !state.isThinking { cancelPhoto() }
         switch state {
         case .capturing:
             cancel(.utterance)
@@ -471,6 +479,8 @@ extension PocketModeController {
             echoGuard.ended(at: now)
         case .speakError(let message):
             environment.speaker.speak(VoiceReply.spokenFailure(message))
+        case .speak(let message):
+            environment.speaker.speak(message)
         case let .startTimer(timer, delay):
             startTimer(.machine(timer), delay) { $0.timedOut(timer) }
         case .cancelTimers:
@@ -903,6 +913,11 @@ extension PocketMode.State {
         }
     }
 
+    var isThinking: Bool {
+        if case .thinking = self { return true }
+        return false
+    }
+
     /// Without the request.
     var logName: String {
         switch self {
@@ -933,7 +948,7 @@ extension PocketModeController {
         }
         if let lastStop { lines.append("Listening last stopped: \(lastStop)") }
         lines.append("Since Pocket mode started: \(wakes) wakes, \(misses) near misses, \(bargeIns) interruptions")
-        return lines + timings.lines + trace.lines
+        return lines + timings.lines + photos.map { "Photo: \($0.summary)" } + trace.lines
     }
 }
 
