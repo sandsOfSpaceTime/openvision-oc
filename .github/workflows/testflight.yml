@@ -6,8 +6,13 @@ name: TestFlight
 # there is always a build younger than TestFlight's 90 days. The upload waits for the gateway
 # contract test (decision 42).
 #
-# The secrets live in the "testflight" environment, which only main can use; docs/fork/SIGNING.md
-# says how to create it. Each step gets only the secrets it needs, nothing prints them, and the last
+# By hand it also builds a branch, so a pull request can be tested on the phone before it's merged
+# (decision 124): gh workflow run testflight.yml --ref <branch>. That runs the branch's own copy of this
+# file and its scripts with the signing secrets, so read the pull request's changes to workflows,
+# scripts and packages first (docs/fork/SIGNING.md).
+#
+# The secrets live in the "testflight" environment, which only main and the
+# branches s* and fix-* can use; docs/fork/SIGNING.md says how to create it. Each step gets only the secrets it needs, nothing prints them, and the last
 # step deletes the key, the keychain, the config files and the build, even after a failure. No
 # artifact is uploaded: the .ipa holds the Meta client token. Every action is pinned to a full
 # commit SHA.
@@ -96,7 +101,9 @@ jobs:
         run: echo "COMMIT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Restore Swift packages
-        # ci.yml's cache, read only: main's CI run saves it.
+        # ci.yml's cache. On main it is saved below when it changed, because ci.yml's macOS job doesn't
+        # run on pushes to main (decision 123).
+        id: spm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
@@ -133,6 +140,16 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash .github/scripts/testflight/xcode.sh archive
 
+      - name: Save Swift packages
+        # Only on main, whose caches every branch can read. Saved before the signing checks: they say
+        # nothing about the packages. A failure to save never stops an upload.
+        if: github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: ${{ steps.spm-cache.outputs.cache-primary-key }}
+
       - name: Check the archive was signed by the imported certificate
         run: bash .github/scripts/testflight/keychain.sh check-signer "$RUNNER_TEMP/testflight/OpenVision.xcarchive"
 
@@ -161,9 +178,9 @@ jobs:
           {
             echo "### TestFlight"
             echo
-            echo "| Version | Build | Commit | Signing | Result |"
-            echo "| --- | --- | --- | --- | --- |"
-            echo "| ${VERSION:-not built} | $BUILD_NUMBER | ${COMMIT:-?} | $SIGNING | $RESULT |"
+            echo "| Version | Build | Branch | Commit | Signing | Result |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+            echo "| ${VERSION:-not built} | $BUILD_NUMBER | $GITHUB_REF_NAME | ${COMMIT:-?} | $SIGNING | $RESULT |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up

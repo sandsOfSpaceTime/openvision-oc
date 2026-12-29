@@ -45,7 +45,7 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | D34 | Spoken and typed styles (from session 3.2; needs `docs/fork/openclaw/glasses-voice` set up) | Say "Hey Jarvis, give me three tips for a rainy day", then type "Give me three tips for a rainy day as a bulleted list. Answer directly in this chat; don't use any tools." in Chat. Open both in History | The spoken answer is one or two plain sentences; the typed one is a formatted list. "[voice]" shows nowhere in Chat, History or the Voice tab, and is never spoken |
 | D35 | The phone's own microphone (from fix-audio-restarts) | Put the glasses in their case, so that the phone doesn't use them. Start Pocket mode, wait 10 s, then say "Hey Jarvis, what time is it?" 5 times, holding the phone, and wait until it shows Armed before each one. Then stop, put the glasses on, start again and do the same 5 times | First the Voice tab shows the phone's microphone, and at least 4 of 5 trigger and are answered through the phone's speaker, all in one start. Then the same through the glasses. In an exported Diagnostics (D26), Audio engine restarts since launch is 3 or less, or missing |
 | D36 | No freeze (from fix-audio-restarts) | Glasses on, start Pocket mode and leave it on for 10 minutes. In that time, twice: put the glasses in their case for 30 s, take them out, put them on, wait 30 s and ask something. Then tap Stop and Start 5 times, a few seconds apart, and tap Start twice quickly once | The app never freezes or closes, and answers each time. Pocket mode goes off only when you tap Stop; the double tap leaves it on. After the glasses come back each time, without touching Stop or Start, Diagnostics, Voice shows "Voice processing on" within 2 minutes, and again 2 minutes after the last change |
-| D37 | Siri start and stop (from session 3.3) | With the app closed, say "Hey Siri, start OpenVision"; unlock if asked. Ask "Hey Jarvis, what time is it?". Lock the phone and say "Hey Siri, stop OpenVision" | The app opens and listens, and answers. Stop plays the stopped sound, the app doesn't open, and the orange indicator goes off |
+| D37 | Siri start and stop (from session 3.3) | With the app closed, say "Hey Siri, start OpenVision"; unlock if asked. Ask "Hey Jarvis, what time is it?". Lock the phone, hold the side button until Siri answers, and say "Stop OpenVision". "Hey Siri" can't work here: iOS doesn't listen for it while Pocket mode listens (known issues) | The app opens and listens, and answers. Stop plays the stopped sound, the app doesn't open, and the orange indicator goes off |
 | D38 | Lost Bluetooth (from session 3.3) | Glasses on, Pocket mode armed, phone unlocked. Turn Bluetooth off in iOS Settings, wait 10 s and say "Hey Jarvis, what time is it?" to the phone. Turn Bluetooth on again, wait until the Voice tab shows the glasses, and ask again | "Listening again" comes from the phone, and both questions are answered |
 | D39 | Glasses left off (from session 3.3) | Glasses on, Pocket mode armed. Take them off, leave them open next to the phone for 11 minutes, then tap the notification | A falling sound when you take them off; after 10 minutes "Listening stopped. Tap to resume." and the orange indicator goes off. The tap starts listening again. Diagnostics, Voice shows "Listening last stopped: the glasses stayed off" until then |
 | D40 | Glasses battery (from session 3.3) | Use Pocket mode until the glasses are below 15%, for example during D19 | One spoken warning with the percentage, not in the middle of an answer, and no second one |
@@ -73,3 +73,30 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | 8.5 | 2026-12-28 | D3 (update), D30, D33, D34, D35 | Pass | fix-voice-turns' build 2.14.0 (8.5), commit `fe26b19`. "Hey Jarvis" woke Pocket mode every time |
 | 8.5 | 2026-12-28 | D32 | Fail | Dictation passed. The older recognizer closed the app as soon as it heard the wake phrase, three times, with the same crash each time (decision 118). Also seen, outside the checklist: "Stop" was sent as a request of 1 character, its full stop, and an interruption lost its first words: "give me an itinerary for a short trip to Kerala" arrived as "to Kerala." (decision 119). Fixed on the s3.3-pocket branch |
 | 8.5 | 2026-12-28 | D36 | Fail | No freeze. But voice processing stayed off after the glasses came back, until Pocket mode was stopped and started (decision 120). Fixed on the s3.3-pocket branch |
+| 8.5 | 2026-12-28 | Outside the checklist | Noted | Two interruptions while armed, at 14:42:34 and 14:43:16 UTC: "Pocket mode: paused", the output on the glasses with no input, then armed again 8 to 10 s later. This build didn't log the reason, so the cause is unknown |
+| 9.1 | 2026-12-29 | D3 (update), D6, D8, D15, D32, D35, D38, D40, D41 | Pass | Session 3.3's build 2.14.0 (9.1), commit `4e53b09`. The older recognizer no longer closes the app, and voice processing stayed on all day. D15 goes back to Armed, as designed. D41: the route jumped with both settings, to the phone's earpiece with the fork's options and to its speaker with upstream's, so decision 121's option isn't the cause |
+| 9.1 | 2026-12-29 | D14 | Partly | The call passed: paused at 13:43:04, armed again at 13:44:01. Siri and "Hey Meta" couldn't start while armed (known issues) |
+| 9.1 | 2026-12-29 | D36 | Partly | Passed except the double tap: the second tap stopped Pocket mode (known issues) |
+| 9.1 | 2026-12-29 | D37 | Partly | Siri started Pocket mode with the app closed. "Hey Siri, stop OpenVision" can't work while Pocket mode listens. The stop step now uses the side button, to be tried on the next build |
+| 9.1 | 2026-12-29 | D39 | Fail | It stopped after exactly 10 minutes, and the tap started Pocket mode again. But from 13:27:55 to 13:30:38 the glasses said "not worn" while they were worn, so it stayed paused. Fixed on the s4.1-photos branch (decision 126) |
+| 9.1 | 2026-12-29 | Outside the checklist | Fail | The wake phrase in the middle of a request threw away what came before it. At 12:59:25 and 13:31:38, 25 s and 35 s of speech ended as "Nothing was said after the wake phrase". Fixed on the s4.1-photos branch (decision 125) |
+| 9.1 | 2026-12-29 | D9, D19 | Not run | To be run on session 4.1's build |
+
+## Known issues
+
+For a later clean-up session. Times are UTC, from build 9.1 on 29 December 2026 unless they say otherwise.
+
+- **A pause splits a request.** Words said after it arrive as a second request, which interrupts the
+  reply: 12:58:53, 12:58:59 and 14:10:28, with "Silence before sending" at 1.2 s. Words that follow
+  within about a second of sending could join the same request.
+- **A double tap on Start stops Pocket mode.** The second tap counts as Stop (D36).
+- **"Hey Siri" can't start while Pocket mode listens**, because iOS stops listening for it while the
+  app's audio session is active. Stopping by voice needs the side button, or a "Hey Jarvis, stop
+  listening" command of our own.
+- **"Hey Meta" didn't take over after the call**, from 13:44 to 13:46. On 28 December, with build 8.5,
+  something interrupted Pocket mode twice while it was armed (14:42:34 and 14:43:16); what it was isn't
+  known.
+- **The synthesizer's word markers never arrived**: 0 in 21 replies. The check that keeps a reply from
+  interrupting itself runs on estimated word times (decision 119).
+- **Decision 121's audio option didn't stop the route jump.** Go back to upstream's options and remove
+  the switch "Upstream's audio options".

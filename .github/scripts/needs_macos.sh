@@ -9,7 +9,7 @@
 # runs on Linux in contract.yml and never reaches the app: Tools/gateway-probe/ (not in
 # project.yml, so not in the app's package graph), .openclaw-version, contract.yml, and this
 # script and its test, which contract.yml runs. And for testflight.yml and its scripts, which run
-# only on main and which ci.yml doesn't use (decision 67). Three exceptions still run it:
+# only by hand or on main and which ci.yml does not use (decision 67). Three exceptions still run it:
 #   - any file under OpenVision/, OpenVisionTests/ or OpenVisionUITests/, Markdown included: XcodeGen
 #     lists every file there in the generated project, so adding or removing one makes the
 #     committed project stale;
