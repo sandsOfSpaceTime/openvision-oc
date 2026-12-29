@@ -101,9 +101,8 @@ jobs:
         run: echo "COMMIT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Restore Swift packages
-        # ci.yml's cache. On main it is saved below when it changed, because ci.yml's macOS job doesn't
-        # run on pushes to main (decision 123).
-        id: spm-cache
+        # ci.yml's cache, read only: this job has the signing keys, so it writes nothing that other runs
+        # can read (decision 123).
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
@@ -139,16 +138,6 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash .github/scripts/testflight/xcode.sh archive
-
-      - name: Save Swift packages
-        # Only on main, whose caches every branch can read. Saved before the signing checks: they say
-        # nothing about the packages. A failure to save never stops an upload.
-        if: github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .spm
-          key: ${{ steps.spm-cache.outputs.cache-primary-key }}
 
       - name: Check the archive was signed by the imported certificate
         run: bash .github/scripts/testflight/keychain.sh check-signer "$RUNNER_TEMP/testflight/OpenVision.xcarchive"
