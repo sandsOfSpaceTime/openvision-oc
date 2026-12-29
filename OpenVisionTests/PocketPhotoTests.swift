@@ -173,7 +173,7 @@ final class PocketPhotoTests: XCTestCase {
 
     // MARK: The toolkit's reasons
 
-    /// The mock glasses have no control for peak power, so the mapping is checked here.
+    /// The mock glasses have no control for peak power, and take photos at 2% battery, so both are checked here.
     func testCriticalHealthIsToldApartByTheGlassesReadings() {
         let critical = PhotoError.deviceHealthCritical
         XCTAssertEqual(GlassesProblem(critical, thermal: .severe, battery: 5), .tooHot)
@@ -181,6 +181,8 @@ final class PocketPhotoTests: XCTestCase {
         XCTAssertEqual(GlassesProblem(critical, thermal: ThermalLevel.none, battery: 60), .healthCritical)
         XCTAssertEqual(GlassesProblem(critical, thermal: nil, battery: nil), .healthCritical)
         XCTAssertEqual(GlassesProblem(StreamError.peakPowerLimit), .peakPower)
+        XCTAssertEqual(GlassesProblem(DeviceSessionError.batteryCritical), .batteryLow)
+        XCTAssertEqual(GlassesProblem(DeviceSessionError.peakPowerShutdown), .peakPower)
     }
 
     func testOnlyARealRefusalSkipsTheStream() {
