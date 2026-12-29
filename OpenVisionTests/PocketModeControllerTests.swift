@@ -310,7 +310,7 @@ final class PocketModeControllerTests: XCTestCase {
         XCTAssertEqual(pocketMode.state, .off)
         XCTAssertEqual(rig.audio.played.last, .stopped)
         OCLog.store.flush()
-        XCTAssertTrue(OCLog.store.logText().contains("Pocket mode stops: the microphone didn't come back"))
+        XCTAssertTrue(OCLog.store.logText().contains("Listening stopped: the microphone didn't come back"))
     }
 
     func testAMicrophoneThatStaysAwayIsNeverSilent() async throws {
@@ -478,6 +478,114 @@ final class PocketModeControllerTests: XCTestCase {
         XCTAssertEqual(abort.method, "chat.abort")
         await rig.pass(.milliseconds(1_200))
         try await assertSent("Tell me about Friday.", on: socket)
+    }
+
+    /// Build 8.5, 14:00:37: only "to Kerala." arrived.
+    func testAPauseWhileYouInterruptKeepsWhatCameBefore() async throws {
+        let (socket, _) = try await speaking()
+        await rig.pass(.seconds(4))
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(300))
+        rig.hear("Give me an itinerary")
+        await rig.pass(.milliseconds(50))
+        rig.audio.events.speechEnded()
+        XCTAssertEqual(pocketMode.state, .speaking, "not yet 600 ms")
+        await rig.pass(.milliseconds(1_250))
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.hear("Give me an itinerary for a short trip to Kerala")
+        rig.audio.events.speechEnded()
+        rig.hear("Give me an itinerary for a short trip to Kerala.", final: true)
+        _ = try await socket.nextRequest()
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("Give me an itinerary for a short trip to Kerala.", on: socket)
+    }
+
+    func testWordsTheReplyAlsoSaidAreKeptWhenItSaidThemEarlier() async throws {
+        let (socket, _) = try await speaking("Here is an itinerary for a short trip to Goa, by train. Next. ")
+        await rig.pass(.seconds(7))
+        rig.hear("An itinerary for")
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        rig.hear("An itinerary for a short trip to Kerala")
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.audio.events.speechEnded()
+        rig.hear("An itinerary for a short trip to Kerala.", final: true)
+        _ = try await socket.nextRequest()
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("An itinerary for a short trip to Kerala.", on: socket)
+    }
+
+    /// The microphone picks up the reply, and then you speak.
+    func testOnlyWordsThatWerePlayingAreLeftOutOfAnInterruption() async throws {
+        let sentence = "Here is an itinerary for a short trip."
+        let (socket, _) = try await speaking(sentence + " Next. ")
+        // The synthesizer's marks: a word each half second. "a" is played at 2.5 s, "short" at 3 s.
+        var marks: [SpeechTimeline.Mark] = []
+        var place = 0
+        for word in sentence.split(separator: " ") {
+            marks.append(.init(location: place, length: word.count, start: .milliseconds(500 * marks.count)))
+            place += word.count + 1
+        }
+        rig.speaker.onProgress?(SpeechTimeline(sentence: sentence, marks: marks, length: .seconds(4)), .zero)
+        await rig.pass(.milliseconds(3_200))
+        rig.audio.events.speechStarted()
+        rig.hear("a short")
+        await rig.pass(.milliseconds(600))
+        XCTAssertEqual(pocketMode.state, .speaking, "only the reply so far")
+        rig.hear("a short give me a short trip to Kerala")
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.audio.events.speechEnded()
+        rig.hear("a short give me a short trip to Kerala.", final: true)
+        _ = try await socket.nextRequest()
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("give me a short trip to Kerala.", on: socket)
+    }
+
+    func testAnInterruptionBegunWhileItWasThinkingKeepsItsFirstWords() async throws {
+        let socket = try await rig.armed()
+        let run = try await rig.ask("Hey Jarvis, tell me a story", on: socket)
+        await rig.pass(.seconds(3))
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(300))
+        rig.hear("Never mind the story")
+        delta("One is here. Two is next. ", run: run, seq: 1, on: socket)
+        await rig.eventually("speaking") { pocketMode.state == .speaking }
+        await rig.pass(.milliseconds(500))
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.hear("Never mind the story tell me the news")
+        XCTAssertEqual(pocketMode.heardText, "Never mind the story tell me the news")
+    }
+
+    // MARK: Only punctuation
+
+    func testStopWhoseFinalResultIsOnlyAFullStopStops() async throws {
+        _ = try await rig.armed()
+        await rig.say("Hey Jarvis")
+        XCTAssertEqual(pocketMode.state, .capturing)
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(300))
+        rig.hear("Stop")
+        rig.audio.events.speechEnded()
+        rig.hear(".", final: true)
+        XCTAssertEqual(pocketMode.heardText, "Stop")
+        await rig.pass(.milliseconds(1_500))
+        XCTAssertEqual(pocketMode.state, .armed)
+        XCTAssertEqual(rig.questions, [])
+    }
+
+    func testPunctuationAloneIsNeverSent() async throws {
+        _ = try await rig.armed()
+        await rig.say("Hey Jarvis")
+        rig.audio.events.speechStarted()
+        rig.hear("...", final: true)
+        rig.audio.events.speechEnded()
+        await rig.pass(.seconds(3))
+        XCTAssertEqual(pocketMode.state, .capturing, "it waits for words")
+        await rig.pass(.seconds(5))
+        XCTAssertEqual(pocketMode.state, .armed)
+        XCTAssertEqual(rig.questions, [])
     }
 
     // MARK: Diagnostics

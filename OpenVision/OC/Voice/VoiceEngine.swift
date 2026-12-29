@@ -39,13 +39,16 @@ enum VoicePlayer {
 
 /// The audio session, as Pocket mode uses it. Its calls can take a while, so they run on the host's queue.
 struct PocketAudioSession: Sendable {
-    var activate: @Sendable () throws -> Void
+    /// With upstream's options, or the fork's own (docs/fork/DECISIONS.md 121).
+    var activate: @Sendable (_ withUpstreamOptions: Bool) throws -> Void
     var deactivate: @Sendable () -> Void
-    /// Makes the glasses the input when iOS offers them.
+    /// Makes the glasses the input when iOS offers them, and the phone's speaker the output when it doesn't.
     var preferGlasses: @Sendable () -> Void
     var devices: @Sendable () -> AudioRestartPolicy.Devices
     /// The microphone's name, for the screen only.
     var inputName: @Sendable () -> String
+    /// The input is a Bluetooth hands-free microphone: the glasses'.
+    var isHandsFree: @Sendable () -> Bool = { false }
 }
 
 final class VoiceEngineHost: @unchecked Sendable {
@@ -55,11 +58,14 @@ final class VoiceEngineHost: @unchecked Sendable {
     struct Started: Sendable {
         let isVoiceProcessingOn: Bool
         let summary: String
+        /// The input was the glasses just before the start.
+        let wasHandsFree: Bool
     }
 
     struct Status: Sendable {
         let reading: AudioRestartPolicy.Reading
         let inputName: String
+        let isHandsFree: Bool
     }
 
     private let queue: DispatchQueue
@@ -71,6 +77,10 @@ final class VoiceEngineHost: @unchecked Sendable {
     private var observer: (any NSObjectProtocol)?
     /// Plays an earcon while the engine is off.
     private var standalonePlayer: AVAudioPlayer?
+    /// The session is about to be let go, once the stopped cue was heard.
+    private var isClosing = false
+    private var closings = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         session: PocketAudioSession,
@@ -96,8 +106,11 @@ final class VoiceEngineHost: @unchecked Sendable {
     // MARK: - Engine
 
     @MainActor
-    func activateSession() async throws {
-        try await run { try self.session.activate() }
+    func activateSession(withUpstreamOptions: Bool) async throws {
+        try await run {
+            self.closed()
+            try self.session.activate(withUpstreamOptions)
+        }
     }
 
     /// Replaces the engine. `onChange` runs on the engine's own queue when its configuration changes.
@@ -107,13 +120,16 @@ final class VoiceEngineHost: @unchecked Sendable {
     ) async throws -> Started {
         try await run {
             self.dropEngine()
+            let wasHandsFree = self.session.isHandsFree()
             let unit = try self.make(voiceProcessing, feed)
             self.unit = unit
             // This engine's own notifications only.
             self.observer = AudioNotifications.observe(.AVAudioEngineConfigurationChange, object: unit.notifier) { _ in
                 onChange()
             }
-            return Started(isVoiceProcessingOn: unit.isVoiceProcessingOn, summary: unit.summary)
+            return Started(
+                isVoiceProcessingOn: unit.isVoiceProcessingOn, summary: unit.summary, wasHandsFree: wasHandsFree
+            )
         }
     }
 
@@ -121,8 +137,11 @@ final class VoiceEngineHost: @unchecked Sendable {
     func startAgain() async throws -> Started {
         try await run {
             guard let unit = self.unit else { throw VoiceAudioError.noMicrophone }
+            let wasHandsFree = self.session.isHandsFree()
             try unit.startAgain()
-            return Started(isVoiceProcessingOn: unit.isVoiceProcessingOn, summary: unit.summary)
+            return Started(
+                isVoiceProcessingOn: unit.isVoiceProcessingOn, summary: unit.summary, wasHandsFree: wasHandsFree
+            )
         }
     }
 
@@ -137,23 +156,58 @@ final class VoiceEngineHost: @unchecked Sendable {
                     isRunning: self.unit?.isRunning ?? false,
                     canStartAgain: self.unit?.hasCurrentFormat ?? false
                 ),
-                inputName: self.session.inputName()
+                inputName: self.session.inputName(),
+                isHandsFree: self.session.isHandsFree()
             )
         }
     }
 
-    /// After everything asked for before it.
-    func stop(deactivatingSession: Bool) {
+    /// After everything asked for before it. The microphone goes at once; `cue` plays without it, before
+    /// the session goes too.
+    func stop(deactivatingSession: Bool, playing cue: Earcon? = nil) {
         queue.async {
             self.dropEngine()
-            if deactivatingSession { self.session.deactivate() }
+            let seconds = cue.map { self.playAlone($0) } ?? 0
+            guard deactivatingSession else { return }
+            self.closings += 1
+            self.isClosing = true
+            let mine = self.closings
+            guard seconds > 0 else {
+                self.close(mine)
+                return
+            }
+            self.queue.asyncAfter(deadline: .now() + seconds + Self.outputDelay) { self.close(mine) }
         }
     }
 
-    /// Returns once everything asked for before it is done.
+    /// How much later than it was played a sound can be heard, over Bluetooth.
+    private static let outputDelay = 0.3
+
+    private func close(_ closing: Int) {
+        // Listening began again meanwhile, or stopped once more.
+        guard isClosing, closing == closings else { return }
+        session.deactivate()
+        closed()
+    }
+
+    private func closed() {
+        isClosing = false
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+
+    /// Returns once everything asked for before it is done, and the session was let go.
     @MainActor
     func finished() async {
-        try? await run {}
+        await withCheckedContinuation { continuation in
+            queue.async {
+                if self.isClosing {
+                    self.waiters.append(continuation)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
     }
 
     private func dropEngine() {
@@ -191,13 +245,19 @@ final class VoiceEngineHost: @unchecked Sendable {
                 unit.play(buffer, on: .cues, whenDone: { _ in })
                 return
             }
-            do {
-                let player = try AVAudioPlayer(data: earcon.wav())
-                self.standalonePlayer = player
-                player.play()
-            } catch {
-                OCLog.error(.audio, "Couldn't play a sound: \(error: error)")
-            }
+            _ = self.playAlone(earcon)
+        }
+    }
+
+    /// Without the engine. Returns how long it takes, or 0 when iOS doesn't play it.
+    private func playAlone(_ earcon: Earcon) -> Double {
+        do {
+            let player = try AVAudioPlayer(data: earcon.wav())
+            standalonePlayer = player
+            return player.play() ? player.duration : 0
+        } catch {
+            OCLog.error(.audio, "Couldn't play a sound: \(error: error)")
+            return 0
         }
     }
 }
@@ -332,44 +392,5 @@ final class AppleVoiceEngine: VoiceEngineUnit {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
-    }
-}
-
-// MARK: - The real session
-
-extension PocketAudioSession {
-    /// playAndRecord and voiceChat, with upstream's options (AudioSessionManager.configureVoiceChat), and
-    /// the glasses as input when they're connected.
-    static let live = PocketAudioSession(
-        activate: {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(
-                .playAndRecord,
-                mode: .voiceChat,
-                options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP, .mixWithOthers, .duckOthers]
-            )
-            try session.setActive(true)
-            preferGlassesInput()
-        },
-        deactivate: {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        },
-        preferGlasses: { preferGlassesInput() },
-        devices: {
-            let route = AVAudioSession.sharedInstance().currentRoute
-            return .init(input: route.inputs.first?.uid, output: route.outputs.first?.uid)
-        },
-        inputName: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "No microphone" }
-    )
-
-    /// A hands-free microphone with Meta's name first, else the first one.
-    private static func preferGlassesInput() {
-        let session = AVAudioSession.sharedInstance()
-        let handsFree = (session.availableInputs ?? []).filter { $0.portType == .bluetoothHFP }
-        let glasses = handsFree.first { port in
-            ["ray-ban", "meta", "oakley"].contains { port.portName.localizedCaseInsensitiveContains($0) }
-        }
-        guard let input = glasses ?? handsFree.first, session.currentRoute.inputs.first?.uid != input.uid else { return }
-        try? session.setPreferredInput(input)
     }
 }

@@ -15,6 +15,8 @@ public struct SpeechMark: Sendable, Equatable {
 
     private var base = 0
     private var counts: [Count] = []
+    /// When each word after `base` was first heard.
+    private var times: [Duration] = []
 
     public init() {}
 
@@ -22,6 +24,7 @@ public struct SpeechMark: Sendable, Equatable {
     public mutating func reset(to count: Int) {
         base = count
         counts = []
+        times = []
     }
 
     /// The utterance now has `count` words.
@@ -31,6 +34,14 @@ public struct SpeechMark: Sendable, Equatable {
             counts.removeFirst()
         }
         counts.append(Count(time: time, words: count))
+        while times.count < count - base {
+            times.append(time)
+        }
+    }
+
+    /// When each word after the first `count` was first heard.
+    public func times(after count: Int) -> [Duration] {
+        Array(times.dropFirst(max(0, count - base)))
     }
 
     /// How many words came before the speech that began at `time`.

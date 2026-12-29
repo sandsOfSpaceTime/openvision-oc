@@ -60,7 +60,9 @@ struct LiveRecognizerEngines: RecognizerEngines {
         case .speechTranscriber, .dictationTranscriber:
             return try await AnalyzerSession.make(candidate, phrases: phrases, inlet: inlet, events: events)
         case .speechRecognizer:
-            return try DeviceSpeechSession(candidate, phrases: phrases, inlet: inlet, events: events)
+            return DeviceSpeechSession(
+                tasks: try AppleSpeechTasks(candidate), phrases: phrases, inlet: inlet, events: events
+            )
         }
     }
 }
@@ -213,18 +215,87 @@ private final class AnalyzerSession: RecognizerSession {
 
 // MARK: - SFSpeechRecognizer
 
-/// The older recognizer, never with Apple's servers. Each task is one phrase that keeps growing, so
-/// `finalize` hands over to a new task and lets the old one finish, and each utterance starts a new one:
-/// after a pause a task's text can start over, and then nothing tells old words from new.
+/// What a recognition task reports.
+struct SpeechTaskResult: Sendable {
+    var text: String?
+    var isFinal = false
+    var hasFailed = false
+}
+
+/// One recognition task.
+protocol SpeechTask: Sendable {
+    /// On any thread.
+    func append(_ buffer: AVAudioPCMBuffer)
+    func endAudio()
+    func cancel()
+}
+
+/// Starts recognition tasks. The tests replace it.
 @MainActor
-private final class DeviceSpeechSession: RecognizerSession {
+protocol SpeechTasks {
+    /// `onResult` never runs before this returns.
+    func begin(vocabulary: [String], onResult: @escaping @MainActor (SpeechTaskResult) -> Void) -> any SpeechTask
+}
+
+/// SFSpeechRecognizer, never with Apple's servers.
+@MainActor
+private struct AppleSpeechTasks: SpeechTasks {
     private struct NotOnDevice: LocalizedError {
         var errorDescription: String? { "On-device recognition isn't available." }
     }
 
-    private struct Phrase {
+    private final class Running: SpeechTask, @unchecked Sendable {
         let request: SFSpeechAudioBufferRecognitionRequest
         let task: SFSpeechRecognitionTask
+
+        init(request: SFSpeechAudioBufferRecognitionRequest, task: SFSpeechRecognitionTask) {
+            self.request = request
+            self.task = task
+        }
+
+        func append(_ buffer: AVAudioPCMBuffer) { request.append(buffer) }
+        func endAudio() { request.endAudio() }
+        func cancel() { task.cancel() }
+    }
+
+    private let recognizer: SFSpeechRecognizer
+
+    init(_ candidate: RecognizerPlan.Candidate) throws {
+        guard
+            SFSpeechRecognizer.authorizationStatus() == .authorized,
+            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: candidate.locale)),
+            recognizer.supportsOnDeviceRecognition
+        else { throw NotOnDevice() }
+        self.recognizer = recognizer
+    }
+
+    func begin(vocabulary: [String], onResult: @escaping @MainActor (SpeechTaskResult) -> Void) -> any SpeechTask {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.contextualStrings = vocabulary
+        request.addsPunctuation = true
+        let task = recognizer.recognitionTask(with: request) { result, error in
+            let heard = SpeechTaskResult(
+                text: result?.bestTranscription.formattedString,
+                isFinal: result?.isFinal ?? false,
+                hasFailed: error != nil
+            )
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { onResult(heard) }
+            }
+        }
+        return Running(request: request, task: task)
+    }
+}
+
+/// The older recognizer. Each task is one phrase that keeps growing, so
+/// `finalize` hands over to a new task and lets the old one finish, and each utterance starts a new one:
+/// after a pause a task's text can start over, and then nothing tells old words from new.
+@MainActor
+final class DeviceSpeechSession: RecognizerSession {
+    private struct Phrase {
+        let task: any SpeechTask
         let start: Duration
         /// Set when no more audio goes to it.
         var end: Duration?
@@ -234,23 +305,18 @@ private final class DeviceSpeechSession: RecognizerSession {
     private static let quickFailure = Duration.seconds(1)
     private static let quickFailureLimit = 5
 
-    private let recognizer: SFSpeechRecognizer
+    private let tasks: any SpeechTasks
     private let vocabulary: [String]
     private let inlet: AudioInlet
     private let events: RecognizerEvents
     private var phrases: [Int: Phrase] = [:]
     private var current = 0
     private var quickFailures = 0
+    /// No task runs: the last one ended without having heard a sound.
+    private var isWaitingForSound = false
 
-    init(
-        _ candidate: RecognizerPlan.Candidate, phrases: [String], inlet: AudioInlet, events: RecognizerEvents
-    ) throws {
-        guard
-            SFSpeechRecognizer.authorizationStatus() == .authorized,
-            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: candidate.locale)),
-            recognizer.supportsOnDeviceRecognition
-        else { throw NotOnDevice() }
-        self.recognizer = recognizer
+    init(tasks: any SpeechTasks, phrases: [String], inlet: AudioInlet, events: RecognizerEvents) {
+        self.tasks = tasks
         vocabulary = phrases
         self.inlet = inlet
         self.events = events
@@ -263,29 +329,19 @@ private final class DeviceSpeechSession: RecognizerSession {
     /// Starts a task and gives it the audio. Returns where in the audio that was.
     @discardableResult
     private func begin() -> Duration {
+        isWaitingForSound = false
         let id = events.nextTask()
         current = id
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.contextualStrings = vocabulary
-        request.addsPunctuation = true
-        let start = inlet.connect { request.append($0) }
-        let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal ?? false
-            let hasFailed = error != nil
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.heard(id, text, isFinal: isFinal, hasFailed: hasFailed) }
-            }
-        }
-        phrases[id] = Phrase(request: request, task: task, start: start)
+        let task = tasks.begin(vocabulary: vocabulary) { [weak self] in self?.heard(id, $0) }
+        let start = inlet.connect { task.append($0) }
+        phrases[id] = Phrase(task: task, start: start)
         return start
     }
 
-    private func heard(_ id: Int, _ text: String?, isFinal: Bool, hasFailed: Bool) {
+    private func heard(_ id: Int, _ result: SpeechTaskResult) {
         guard let phrase = phrases[id] else { return }
-        let hasEnded = isFinal || hasFailed
+        let text = result.text
+        let hasEnded = result.isFinal || result.hasFailed
         let end = phrase.end ?? inlet.position
         if text != nil { quickFailures = 0 }
         if text != nil || hasEnded {
@@ -297,7 +353,11 @@ private final class DeviceSpeechSession: RecognizerSession {
         guard hasEnded else { return }
         phrases[id] = nil
         guard id == current else { return }
-        if hasFailed, end - phrase.start < Self.quickFailure {
+        guard end > phrase.start else {
+            beginWithSound()
+            return
+        }
+        if result.hasFailed, end - phrase.start < Self.quickFailure {
             quickFailures += 1
         }
         guard quickFailures < Self.quickFailureLimit else {
@@ -307,10 +367,27 @@ private final class DeviceSpeechSession: RecognizerSession {
         begin()
     }
 
+    /// With the glasses off the microphone is muted for minutes, and iOS ends a task that hears nothing.
+    /// The next one starts with the next sound, which itself is lost: a few hundredths of a second.
+    private func beginWithSound() {
+        isWaitingForSound = true
+        inlet.connect { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.isWaitingForSound else { return }
+                    self.begin()
+                }
+            }
+        }
+    }
+
     func finalize() {
         let old = current
-        phrases[old]?.end = begin()
-        phrases[old]?.request.endAudio()
+        // On its own line: `begin` changes `phrases`, and inside an assignment to it Swift stops the app
+        // (docs/fork/DECISIONS.md 118).
+        let end = begin()
+        phrases[old]?.end = end
+        phrases[old]?.task.endAudio()
     }
 
     func startUtterance() -> Int? {
@@ -322,6 +399,7 @@ private final class DeviceSpeechSession: RecognizerSession {
     }
 
     func stop() {
+        isWaitingForSound = false
         for phrase in phrases.values {
             phrase.task.cancel()
         }

@@ -18,6 +18,7 @@ final class PocketVoiceTests: XCTestCase {
         XCTAssertEqual(settings.gracePeriod, 1.2)
         XCTAssertEqual(settings.recognizer, .automatic)
         XCTAssertEqual(settings.followUpWindow, 6)
+        XCTAssertFalse(settings.usesUpstreamAudioOptions)
         let again = try JSONDecoder().decode(PocketVoiceSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(again, settings)
     }
@@ -113,17 +114,19 @@ final class PocketVoiceTests: XCTestCase {
     private final class FakeRenderer: SpeechRenderer {
         private(set) var texts: [String] = []
         private(set) var voices: [String?] = []
-        private var onBuffer: (@MainActor (AVAudioPCMBuffer?) -> Void)?
+        private var onPart: (@MainActor (RenderedSpeech) -> Void)?
 
-        func render(_ text: String, voice: String?, onBuffer: @escaping @MainActor (AVAudioPCMBuffer?) -> Void) {
+        func render(_ text: String, voice: String?, onPart: @escaping @MainActor (RenderedSpeech) -> Void) {
             texts.append(text)
             voices.append(voice)
-            self.onBuffer = onBuffer
+            self.onPart = onPart
         }
 
         func cancel() {}
 
-        func deliver(_ buffer: AVAudioPCMBuffer?) { onBuffer?(buffer) }
+        /// Nil ends the sentence.
+        func deliver(_ buffer: AVAudioPCMBuffer?) { onPart?(buffer.map { RenderedSpeech.sound($0) } ?? .end) }
+        func deliver(words: [RenderedWord]) { onPart?(.words(words)) }
     }
 
     func testSentencesStartWhenThePlayerPlaysThemAndEndWhenHeard() throws {
@@ -155,6 +158,52 @@ final class PocketVoiceTests: XCTestCase {
         XCTAssertEqual(started, ["One.", "Two."])
         XCTAssertTrue(speaker.isIdle)
         XCTAssertEqual(idles, 1)
+    }
+
+    /// Which word is playing (docs/fork/DECISIONS.md 119).
+    func testThePlayersPositionAndTheSynthesizersMarksGiveEachWordItsTime() throws {
+        let output = FakeOutput()
+        let renderer = FakeRenderer()
+        let speaker = SentenceSpeaker(output: output, renderer: renderer) { nil }
+        var progress: [(timeline: SpeechTimeline, position: Duration)] = []
+        speaker.onProgress = { progress.append(($0, $1)) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+        let half = try XCTUnwrap(format.silent(0.5))
+        speaker.prepare()
+        speaker.speak("One two.")
+        // The marks can come before the sound. Float samples: 96,000 bytes a second.
+        renderer.deliver(words: [
+            RenderedWord(location: 0, length: 3, byteOffset: 0), RenderedWord(location: 4, length: 4, byteOffset: 48_000)
+        ])
+        renderer.deliver(half)
+        renderer.deliver(half)
+        renderer.deliver(nil)
+        XCTAssertEqual(progress.count, 0, "rendered isn't played")
+        output.playAll()
+        XCTAssertEqual(progress.count, 3, "after the first slice, the rest of the first buffer, and the second")
+        XCTAssertEqual(progress.last?.position, .seconds(1))
+        let marks = [
+            SpeechTimeline.Mark(location: 0, length: 3, start: .zero),
+            SpeechTimeline.Mark(location: 4, length: 4, start: .milliseconds(500))
+        ]
+        XCTAssertEqual(
+            progress.last?.timeline, SpeechTimeline(sentence: "One two.", marks: marks, length: .seconds(1))
+        )
+        XCTAssertEqual(progress.last?.timeline.isEstimated, false)
+    }
+
+    func testWithoutMarksTheWordsAreEstimated() throws {
+        let output = FakeOutput()
+        let renderer = FakeRenderer()
+        let speaker = SentenceSpeaker(output: output, renderer: renderer) { nil }
+        var isEstimated: Bool?
+        speaker.onProgress = { timeline, _ in isEstimated = timeline.isEstimated }
+        speaker.prepare()
+        speaker.speak("One two.")
+        renderer.deliver(try XCTUnwrap(output.speechFormat).silent(0.2))
+        renderer.deliver(nil)
+        output.playAll()
+        XCTAssertEqual(isEstimated, true)
     }
 
     func testASentenceLostWithTheEngineIsSaidAgainButNotForEver() throws {

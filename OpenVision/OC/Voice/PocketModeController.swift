@@ -22,6 +22,9 @@ struct PocketEnvironment {
     /// Asks for the microphone and speech recognition. Returns what's missing, for the screen.
     var permissionProblem: @MainActor () async -> String?
     var history: GatewayChat.History
+    var surroundings = PocketSurroundings()
+    /// Nil asks the gateway.
+    var isPaired: (@MainActor () -> Bool)?
 }
 
 @MainActor
@@ -35,6 +38,8 @@ final class PocketModeController: ObservableObject {
         /// Silero works in steps of 256 ms, so it says speech started, or ended, this much late.
         static let speechStartLag = Duration.milliseconds(200)
         static let speechEndLag = Duration.milliseconds(380)
+        /// Speech that goes on after a pause this short is still the same speech.
+        static let samePhrase = Duration.milliseconds(1_500)
         /// Without Silero, this much time with no new words ends a request.
         static let quietTranscript = Duration.milliseconds(1_600)
         /// The most a word's text trails its sound.
@@ -60,6 +65,11 @@ final class PocketModeController: ObservableObject {
     enum TimerName: Hashable {
         case machine(PocketMode.Timer)
         case endOfTurn, settle, noSpeech, stuck, utterance, sustainedSpeech
+
+        var isMachines: Bool {
+            if case .machine = self { return true }
+            return false
+        }
     }
 
     // MARK: State for the screen
@@ -82,6 +92,8 @@ final class PocketModeController: ObservableObject {
     @Published private(set) var wakes = 0
     @Published private(set) var misses = 0
     @Published private(set) var bargeIns = 0
+    /// Why listening last stopped.
+    private(set) var lastStop: String?
     private var trace = RecognizerTrace()
 
     let environment: PocketEnvironment
@@ -99,6 +111,10 @@ final class PocketModeController: ObservableObject {
     private var mark = 0
     /// Where `mark` goes when Silero hears speech over a reply.
     private var speechMark = SpeechMark()
+    /// When the speech that is going on, or paused a moment ago, began.
+    private var speechBegan = Duration.zero
+    /// The request interrupted a reply: words of the reply that the microphone picked up aren't in it.
+    private var isInterruption = false
     /// Times Silero heard speech since the recognizer last had words.
     private var unheard = 0
     /// The request comes after the wake phrase, not after `mark`.
@@ -118,26 +134,36 @@ final class PocketModeController: ObservableObject {
 
     private var timers: [TimerName: Task<Void, Never>] = [:]
     private var startTask: Task<Void, Never>?
+    private var stopReason: StopReason?
+    /// Starts, or tries the microphone again, when the app is next on screen.
+    private var startsOnScreen = false
+    private var wasWorn: Bool?
+    private var batteryWarning = GlassesBatteryWarning()
     private var subscriptions: Set<AnyCancellable> = []
 
     init(_ environment: PocketEnvironment) {
         self.environment = environment
         environment.recognizer.onPiece = { [weak self] in self?.heard($0) }
-        environment.recognizer.onFailure = { [weak self] in self?.listeningFailed(RecognizerError.notOnDevice) }
+        environment.recognizer.onFailure = { [weak self] in self?.recognizerFailed() }
         environment.recognizer.onChange = { [weak self] in self?.recognizerChanged(to: $0) }
         environment.recognizer.isQuiet = { [weak self] in
             self.map { $0.state == .armed && !$0.isSpeechOn && $0.transcript.text.isEmpty } ?? false
         }
         environment.speaker.onStart = { [weak self] in self?.sentenceStarted($0) }
+        environment.speaker.onProgress = { [weak self] timeline, position in
+            guard let self else { return }
+            self.echoGuard.played(timeline, position: position, at: self.now)
+        }
         environment.speaker.onIdle = { [weak self] in self?.speakerIsIdle() }
         environment.audio.events = PocketAudioEvents(
             speechStarted: { [weak self] in self?.speechStarted() },
             speechEnded: { [weak self] in self?.speechEnded() },
             inputChanged: { [weak self] in self?.inputChanged() },
+            glassesLost: { [weak self] in self?.handle(.microphoneMoved) },
             playbackLost: { [weak self] in self?.environment.speaker.restart() },
             interruptionBegan: { [weak self] in self?.handle(.interruptionBegan) },
             interruptionEnded: { [weak self] in self?.handle(.interruptionEnded) },
-            failed: { [weak self] in self?.listeningFailed(VoiceAudioError.noMicrophone) },
+            failed: { [weak self] in self?.handle(.microphoneRefused) },
             isQuiet: { [weak self] in self.map { $0.state == .armed && !$0.isSpeechOn } ?? true }
         )
         environment.gateway.replies
@@ -147,9 +173,17 @@ final class PocketModeController: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] in self?.connectionChanged(to: $0) }
             .store(in: &subscriptions)
+        environment.surroundings.glasses
+            .sink { [weak self] in self?.glassesChanged($0) }
+            .store(in: &subscriptions)
+        environment.surroundings.cameOnScreen
+            .sink { [weak self] in self?.cameOnScreen() }
+            .store(in: &subscriptions)
     }
 
     var isRunning: Bool { isStarting || state != .off }
+
+    private var isPaired: Bool { environment.isPaired?() ?? environment.gateway.isPaired }
 
     var now: Duration { environment.now() }
 
@@ -158,10 +192,12 @@ final class PocketModeController: ObservableObject {
     /// Starts listening, with the app on screen.
     func start() {
         guard !isRunning else { return }
+        startsOnScreen = false
+        environment.surroundings.clearResumeNotification()
         problem = nil
         heardText = ""
         replyText = ""
-        guard environment.gateway.isPaired else {
+        guard isPaired else {
             needsPairing()
             return
         }
@@ -169,25 +205,49 @@ final class PocketModeController: ObservableObject {
         startTask = Task { await self.begin() }
     }
 
-    /// Why it stops: every way to Off has a line in the log.
+    /// Starts now, or as soon as the app is on screen: iOS opens a microphone only there. For Siri,
+    /// Shortcuts and the notification.
+    func startOnScreen() {
+        if environment.surroundings.isOnScreen() {
+            cameOnScreen(wantsStart: true)
+        } else {
+            startsOnScreen = true
+        }
+    }
+
+    private func cameOnScreen(wantsStart: Bool = false) {
+        if wantsStart || startsOnScreen {
+            startsOnScreen = false
+            start()
+        }
+        // iOS doesn't always say that an interruption ended.
+        if case .paused(let reasons) = state, reasons.contains(.interruption) {
+            handle(.interruptionEnded)
+        }
+    }
+
+    /// Why it stops, when it doesn't stop by itself.
     enum StopReason: String {
         case button = "the Stop button"
         case meetingNotes = "meeting notes start"
         case notPaired = "not paired any more"
         case recognizer = "speech recognition ended"
-        case microphone = "the microphone didn't come back"
+        case siri = "Siri or Shortcuts"
         case forget = "everything is being deleted"
     }
 
     func stop(_ reason: StopReason) {
+        startsOnScreen = false
         guard isRunning else { return }
-        OCLog.info(.voice, "Pocket mode stops: \(reason.rawValue, privacy: .public)")
         startTask?.cancel()
         startTask = nil
         if isStarting {
+            OCLog.info(.voice, "Pocket mode stops before it listened: \(reason.rawValue, privacy: .public)")
             tearDown()
         }
+        stopReason = reason
         handle(.stop)
+        stopReason = nil
     }
 
     /// Returns once the microphone is free for someone else.
@@ -198,6 +258,8 @@ final class PocketModeController: ObservableObject {
     /// Before everything the app keeps is deleted.
     func forget() {
         stop(.forget)
+        environment.surroundings.clearResumeNotification()
+        lastStop = nil
         turns = []
         stoppedTurns = []
         heardText = ""
@@ -250,6 +312,7 @@ final class PocketModeController: ObservableObject {
         OCLog.info(.voice, "Pocket mode started")
         OCLog.count(.pocketModeStarts)
         handle(.start)
+        environment.surroundings.askToNotify()
     }
 
     private struct StartProblem: LocalizedError {
@@ -257,11 +320,11 @@ final class PocketModeController: ObservableObject {
         var errorDescription: String? { message }
     }
 
-    private func tearDown() {
+    private func tearDown(playing cue: Earcon? = nil) {
         isStarting = false
         status = nil
         cancelAllTimers()
-        environment.audio.stop()
+        environment.audio.stop(playing: cue)
         environment.recognizer.stop()
         environment.gateway.isVoiceSessionActive = false
         recognizerName = nil
@@ -274,12 +337,10 @@ final class PocketModeController: ObservableObject {
         OCLog.info(.voice, "Pocket mode needs pairing")
     }
 
-    /// The recognizer or the microphone stopped and won't come back: never stay silently deaf.
-    private func listeningFailed(_ error: any LocalizedError) {
+    private func recognizerFailed() {
         guard state != .off else { return }
-        stop(error is RecognizerError ? .recognizer : .microphone)
-        problem = error.localizedDescription
-        environment.audio.play(.stopped)
+        stop(.recognizer)
+        problem = RecognizerError.notOnDevice.localizedDescription
     }
 
     private func connectionChanged(to connection: AIConnectionState) {
@@ -289,7 +350,7 @@ final class PocketModeController: ObservableObject {
             if !machine.isConnected { handle(.connectionRestored) }
         case .failed, .disconnected:
             if machine.isConnected { handle(.connectionLost) }
-            if !environment.gateway.isPaired {
+            if !isPaired {
                 stop(.notPaired)
                 needsPairing()
             }
@@ -302,8 +363,11 @@ final class PocketModeController: ObservableObject {
         inputName = environment.audio.inputName
     }
 
-    // MARK: - The state machine
+}
 
+// MARK: - The state machine
+
+extension PocketModeController {
     func handle(_ event: PocketMode.Event) {
         let old = machine.state
         let actions = machine.handle(event)
@@ -311,11 +375,22 @@ final class PocketModeController: ObservableObject {
         if new != old {
             state = new
             OCLog.info(.voice, "Pocket mode: \(new.logName, privacy: .public)")
+            noteStop(from: old, to: new, event)
             entered(new)
         }
         for action in actions {
             perform(action)
         }
+        if new == .armed { warnAboutBattery() }
+    }
+
+    /// Never silently deaf: every stop and pause has its sound, a line in the log and a count.
+    private func noteStop(from old: PocketMode.State, to new: PocketMode.State, _ event: PocketMode.Event) {
+        guard new == .off || (old.isListening && !new.isListening) else { return }
+        let why = stopReason?.rawValue ?? event.stopReason
+        lastStop = why
+        OCLog.info(.voice, "Listening stopped: \(why, privacy: .public)")
+        OCLog.count(.listeningStops)
     }
 
     private func entered(_ state: PocketMode.State) {
@@ -330,19 +405,27 @@ final class PocketModeController: ObservableObject {
         case .followUp:
             // The utterance goes on: you may have begun to speak already, and every word that comes
             // from now on is yours. When Silero heard you begin, `mark` is there.
-            if !isSpeechOn { mark = transcript.wordCount }
+            if !isSpeechOn, !hasJustPaused { mark = transcript.wordCount }
             isAfterWake = false
+            isInterruption = false
             request = ""
         case .speaking:
-            mark = transcript.wordCount
-            speechMark.reset(to: mark)
             isAfterWake = false
-            if isSpeechOn { followSpeech() }
+            if isSpeechOn {
+                // You began while it was still thinking.
+                mark = speechMark.words(before: speechBegan)
+                followSpeech()
+            } else {
+                mark = transcript.wordCount
+                speechMark.reset(to: mark)
+            }
         case .off, .paused:
-            cancelAllTimers()
+            // The state machine looks after its own.
+            for timer in timers.keys where !timer.isMachines { cancel(timer) }
             isSpeechOn = false
             isSpeechSustained = false
-            clearUtterance()
+            // What was said before a pause has nothing to do with what comes after it.
+            if state == .off { clearUtterance() } else { endUtterance() }
         }
     }
 
@@ -351,12 +434,25 @@ final class PocketModeController: ObservableObject {
         case .startListening:
             break // `begin` did, so that it could say why when it can't.
         case .pauseListening:
-            environment.audio.pause()
+            environment.surroundings.needsTime(true)
+            environment.audio.pause(playing: .stopped)
         case .resumeListening:
-            environment.audio.resume { [weak self] in self?.handle(.microphoneRefused) }
+            environment.surroundings.needsTime(true)
+            environment.audio.resume { [weak self] isBack in
+                self?.environment.surroundings.needsTime(false)
+                self?.handle(isBack ? .microphoneReturned : .microphoneRefused)
+            }
+        case .muteListening:
+            environment.audio.isMuted = true
+        case .unmuteListening:
+            environment.audio.isMuted = false
         case .stopListening:
-            tearDown()
+            tearDown(playing: .stopped)
+            environment.surroundings.needsTime(false)
+            // Meeting notes write their own summary, and nothing may be written while all is deleted.
+            if stopReason != .meetingNotes, stopReason != .forget { environment.surroundings.didStop() }
         case .play(let cue):
+            if cue == .listeningAgain { environment.surroundings.clearResumeNotification() }
             if let earcon = Earcon(cue) {
                 environment.audio.play(earcon)
             } else {
@@ -378,8 +474,10 @@ final class PocketModeController: ObservableObject {
                 cancel(.machine(timer))
             }
         case .postResumeNotification:
-            problem = "Listening stopped. Tap Start to listen again."
+            if state == .off { problem = "Listening stopped. Tap Start to listen again." }
+            environment.surroundings.postResumeNotification()
         case .logMicrophoneRefused:
+            startsOnScreen = !environment.surroundings.isOnScreen()
             OCLog.error(.audio, "iOS didn't give the microphone back")
         }
     }
@@ -392,9 +490,11 @@ final class PocketModeController: ObservableObject {
             handle(.timeout(timer))
         }
     }
+}
 
-    // MARK: - Timers
+// MARK: - Timers
 
+extension PocketModeController {
     private func startTimer(
         _ name: TimerName, _ delay: Duration, _ action: @escaping @MainActor (PocketModeController) -> Void
     ) {
@@ -418,6 +518,46 @@ final class PocketModeController: ObservableObject {
     }
 }
 
+// MARK: - The glasses
+
+extension PocketModeController {
+    /// Taking the glasses off pauses, if they are the microphone: on the phone's own it goes on.
+    private func glassesChanged(_ reading: GlassesReading) {
+        batteryWarning.update(reading.battery)
+        if let isWorn = reading.isWorn, isWorn != wasWorn {
+            let cameOff = wasWorn == true
+            wasWorn = isWorn
+            if isWorn {
+                handle(.glassesOn)
+            } else if cameOff, environment.audio.usesGlasses {
+                handle(.glassesOff)
+            }
+        }
+        if state == .armed { warnAboutBattery() }
+    }
+
+    /// Once, and never into a reply.
+    private func warnAboutBattery() {
+        guard let level = batteryWarning.due else { return }
+        batteryWarning.said()
+        OCLog.info(.glasses, "Said that the glasses' battery is low")
+        environment.speaker.speak("Your glasses' battery is at \(level) percent.")
+    }
+}
+
+extension PocketMode.Event {
+    /// Why listening stopped, when the app didn't ask for it.
+    fileprivate var stopReason: String {
+        switch self {
+        case .interruptionBegan: return "an interruption"
+        case .glassesOff: return "the glasses came off"
+        case .timeout(.glassesOff): return "the glasses stayed off"
+        case .microphoneRefused: return "the microphone didn't come back"
+        default: return "it was stopped"
+        }
+    }
+}
+
 // MARK: - Listening
 
 extension PocketModeController {
@@ -429,7 +569,7 @@ extension PocketModeController {
         let hasChanged = transcript.add(piece)
         if hasChanged {
             lastWords = now
-            if state == .speaking { speechMark.heard(transcript.wordCount, at: now) }
+            speechMark.heard(transcript.wordCount, at: now)
             follow(transcript.text)
         }
         if state == .capturing, isSettling, transcript.isSettled {
@@ -477,11 +617,11 @@ extension PocketModeController {
         for timer in [TimerName.endOfTurn, .settle, .utterance] {
             cancel(timer)
         }
-        if state == .speaking {
+        let start = now - Timing.speechStartLag
+        if start - lastSpeechEnd > Timing.samePhrase {
+            speechBegan = start
             // The recognizer can have had the first words already.
-            mark = speechMark.words(before: now - Timing.speechStartLag)
-            // Unless they were the reply's own.
-            if echoGuard.isEcho(transcript.text(afterWords: mark), at: now) { mark = transcript.wordCount }
+            if state == .speaking { mark = speechMark.words(before: start) }
         }
         if state == .speaking || state == .followUp { followSpeech() }
         unheard += 1
@@ -529,20 +669,36 @@ extension PocketModeController {
 
     // MARK: Barge-in and follow-up
 
-    /// What was said since the speech being followed began. With voice processing off, words that are
-    /// only the reply's own echo are left behind as they come.
+    /// What was said since the speech being followed began.
     private enum Overheard {
         case nothing, echo, words(String)
     }
 
+    /// Speech ended a moment ago, and could go on. Without voice processing it could be the reply's own.
+    private var hasJustPaused: Bool {
+        environment.audio.isVoiceProcessingOn && now - lastSpeechEnd < Timing.samePhrase
+    }
+
+    /// Everything since you began to speak over the reply, without the words before your first one that
+    /// were being played when they were heard (docs/fork/DECISIONS.md 119).
+    private var saidOverReply: String {
+        let text = transcript.text(afterWords: mark)
+        return transcript.text(
+            afterWords: mark + echoGuard.leadingEcho(in: text, heardAt: speechMark.times(after: mark))
+        )
+    }
+
     private func overheard() -> Overheard {
         let text = transcript.text(afterWords: mark)
-        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return .nothing }
-        guard echoGuard.isEcho(text, at: now) else { return .words(text) }
-        if !environment.audio.isVoiceProcessingOn {
-            mark = transcript.wordCount
-            speechMark.reset(to: mark)
+        guard SpokenRequest.hasWords(text) else { return .nothing }
+        if state == .speaking {
+            // Words the reply has too don't interrupt it, but they stay: they can be the start of yours.
+            guard !echoGuard.isEcho(text, heardAt: speechMark.times(after: mark)) else { return .echo }
+            let own = saidOverReply
+            return SpokenRequest.hasWords(own) ? .words(own) : .echo
         }
+        guard echoGuard.isEcho(text, at: now) else { return .words(text) }
+        if !environment.audio.isVoiceProcessingOn { mark = transcript.wordCount }
         return .echo
     }
 
@@ -567,6 +723,7 @@ extension PocketModeController {
         bargeIns += 1
         OCLog.count(.bargeIns)
         isAfterWake = false
+        isInterruption = true
         handle(.bargeIn)
         capture()
     }
@@ -590,8 +747,9 @@ extension PocketModeController {
     private func capture() {
         guard state == .capturing else { return }
         if !isAfterWake {
-            request = matcher.withoutLeadingPhrase(transcript.text(afterWords: mark))
+            request = matcher.withoutLeadingPhrase(isInterruption ? saidOverReply : transcript.text(afterWords: mark))
         }
+        if !SpokenRequest.hasWords(request) { request = "" }
         heardText = request
         if request.isEmpty {
             // Its words were taken back: wait for new ones, as after the wake phrase.
@@ -673,6 +831,7 @@ extension PocketModeController {
         mark = 0
         speechMark.reset(to: 0)
         isAfterWake = false
+        isInterruption = false
         isSettling = false
         request = ""
     }
@@ -715,6 +874,7 @@ extension PocketModeController {
         if state != .off {
             lines.append("Voice processing \(voiceProcessing), Silero \(silero)")
         }
+        if let lastStop { lines.append("Listening last stopped: \(lastStop)") }
         lines.append("Since Pocket mode started: \(wakes) wakes, \(misses) near misses, \(bargeIns) interruptions")
         return lines + timings.lines + trace.lines
     }
@@ -727,9 +887,11 @@ private struct RecognizerTrace {
     private static let perLine = 8
     private var results: [String] = []
 
-    /// Such as "t3 4w final (armed)": task 3, four words.
+    /// Such as "t3 4w final (armed)": task 3, four words. A result can be only a full stop.
     mutating func add(_ piece: UtteranceTranscript.Piece, state: String) {
-        results.append("t\(piece.task) \(piece.wordCount)w\(piece.isFinal ? " final" : "") (\(state))")
+        let isPunctuation = piece.wordCount == 0 && piece.text.contains { !$0.isWhitespace }
+        let words = isPunctuation ? "punctuation" : "\(piece.wordCount)w"
+        results.append("t\(piece.task) \(words)\(piece.isFinal ? " final" : "") (\(state))")
         if results.count > Self.limit { results.removeFirst() }
     }
 

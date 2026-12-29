@@ -10,6 +10,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The fork's changes, one entry per session (`docs/fork/PLAN.md` section 13). Upstream's own entries
 follow from `[Unreleased]` on.
 
+### Session 3.3 · Pocket mode with the phone locked (2026-12-28)
+
+#### Added
+- After a call, Siri or "Hey Meta", Pocket mode tries the microphone for about 5 s and says "Listening again". If iOS refuses, you hear the stopped sound and get a "Tap to resume" notification, and it listens again when the app is on screen (decision 110)
+- Lost glasses Bluetooth moves listening to the phone's microphone, and says so
+- Taking the glasses off pauses listening, and putting them on goes on. After 10 minutes off, Pocket mode stops (decision 111)
+- One spoken warning when the glasses' battery drops below 15%
+- "Start OpenVision" and "Stop OpenVision" for Siri and Shortcuts (decision 112)
+- Every stop and pause has its sound, a reason in Diagnostics and a count
+- A UI test with mock glasses: taking them off pauses Pocket mode
+- "Upstream's audio options" in Voice Control, only for testing (decision 121)
+- Device tests D37 to D41, more checks in D32 and D36, and decisions 109 to 112 and 118 to 122
+
+#### Changed
+- Meeting summaries that need an on-device model wait while Pocket mode runs. After meeting notes, the summary is written before Pocket mode starts again (decision 109)
+- "Listening again" is said once the microphone is back, no longer before
+- With the glasses connected, the audio session no longer prefers the phone's speaker (decision 121)
+- Voice Control says next to the Recognizer that a change applies the next time Pocket mode starts
+
+#### Fixed (from build 8.5's device tests)
+- The older recognizer closed the app as soon as it heard the wake phrase (decision 118)
+- "Stop" could be sent as a request that was only its full stop (decision 118)
+- An interruption lost its first words after a short pause, or when the reply had the same words (decision 119)
+- Voice processing stayed off after the glasses came back, until Pocket mode was started again (decision 120)
+- With the glasses off, the older recognizer could end Pocket mode before the 10 minutes were over (decision 118)
+
 ### Fix · Voice turns from build 7.3's device tests (2026-12-24)
 
 #### Fixed

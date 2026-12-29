@@ -3,8 +3,9 @@
 // docs/fork/DECISIONS.md 106 and 107). Starting an engine with voice processing sets off route
 // notifications of its own, so a notification alone never restarts it: only a device that really
 // changed, or an engine that stopped. A few quick restarts on one route are the limit; then the engine
-// runs without voice processing, and if that doesn't hold either, listening ends and says so. No clock
-// and no I/O.
+// runs without voice processing, and if that doesn't hold either, listening ends and says so. What voice
+// processing's own start does to the glasses' route isn't a failure (docs/fork/DECISIONS.md 120). No
+// clock and no I/O.
 
 /// Decides what to do about the audio engine once the route has settled.
 public struct AudioRestartPolicy: Sendable {
@@ -49,10 +50,18 @@ public struct AudioRestartPolicy: Sendable {
     /// After running without voice processing for this long on one route, try it again.
     public static let voiceProcessingRetries: [Duration] = [.seconds(5), .seconds(20), .seconds(60)]
 
+    /// Starts of the same engine, within `window`, after voice processing's own start stopped it. They don't
+    /// count as restarts, up to this many.
+    public static let ownLimit = 3
+    /// How long a microphone that can't be opened yet gets, each time within `window`.
+    public static let microphoneWaits: [Duration] = [.milliseconds(500), .milliseconds(1_500)]
+
     private struct Route {
         /// When it was restarted with voice processing allowed, and without.
         var restarts: [Duration] = []
         var plainRestarts: [Duration] = []
+        /// After voice processing's own start.
+        var ownRestarts: [Duration] = []
         /// Voice processing didn't hold here.
         var isPlain = false
         var hasStartedAgain = false
@@ -61,6 +70,7 @@ public struct AudioRestartPolicy: Sendable {
         mutating func prune(at now: Duration) {
             restarts.removeAll { now - $0 >= AudioRestartPolicy.window }
             plainRestarts.removeAll { now - $0 >= AudioRestartPolicy.window }
+            ownRestarts.removeAll { now - $0 >= AudioRestartPolicy.window }
             if restarts.isEmpty, plainRestarts.isEmpty { hasStartedAgain = false }
         }
     }
@@ -69,11 +79,13 @@ public struct AudioRestartPolicy: Sendable {
     /// The devices once the route had settled. Not those at the start: voice processing makes the
     /// route flicker while it starts.
     private var settled: Devices?
+    private var waits: [Duration] = []
 
     public init() {}
 
-    /// What to do now. Call it once the route has settled, or has taken too long to.
-    public mutating func decide(_ reading: Reading, at now: Duration) -> Decision {
+    /// What to do now. Call it once the route has settled, or has taken too long to. `afterOwnStart` when
+    /// voice processing's own start has just moved the route and back.
+    public mutating func decide(_ reading: Reading, at now: Duration, afterOwnStart: Bool = false) -> Decision {
         let hasChanged = settled.map { $0 != reading.devices } ?? false
         settled = reading.devices
         var route = routes[reading.devices] ?? Route()
@@ -84,6 +96,10 @@ public struct AudioRestartPolicy: Sendable {
             route = Route()
         }
         guard hasChanged || !reading.isRunning else { return .keep }
+        if afterOwnStart, !hasChanged, route.ownRestarts.count < Self.ownLimit {
+            route.ownRestarts.append(now)
+            return reading.canStartAgain ? .startAgain : .rebuild(voiceProcessing: true)
+        }
 
         if !route.isPlain, route.restarts.count < Self.limit {
             route.restarts.append(now)
@@ -111,6 +127,20 @@ public struct AudioRestartPolicy: Sendable {
         }
         routes[settled]?.retries += 1
         return Self.voiceProcessingRetries[route.retries]
+    }
+
+    /// How long to wait before the same start again, when the microphone couldn't be opened: right after a
+    /// route change it isn't ready. Nil once it had its chances.
+    public mutating func waitForMicrophone(at now: Duration) -> Duration? {
+        waits.removeAll { now - $0 >= Self.window }
+        guard waits.count < Self.microphoneWaits.count else { return nil }
+        waits.append(now)
+        return Self.microphoneWaits[waits.count - 1]
+    }
+
+    /// The microphone didn't open with voice processing here, however long it waited.
+    public mutating func voiceProcessingFailed(on devices: Devices) {
+        routes[devices, default: Route()].isPlain = true
     }
 
     /// Voice processing works on this route.

@@ -19,6 +19,9 @@ struct PocketVoiceSettings: Codable, Equatable {
     var followUpWindow = 6.0
     var stillWorkingAfter = 30.0
     var giveUpAfter = 120.0
+    /// For testing: the audio session with upstream's options, the phone's speaker by default among them
+    /// (docs/fork/DECISIONS.md 121).
+    var usesUpstreamAudioOptions = false
 
     init() {}
 
@@ -34,6 +37,7 @@ struct PocketVoiceSettings: Codable, Equatable {
         followUpWindow = read(.followUpWindow, followUpWindow)
         stillWorkingAfter = read(.stillWorkingAfter, stillWorkingAfter)
         giveUpAfter = read(.giveUpAfter, giveUpAfter)
+        usesUpstreamAudioOptions = read(.usesUpstreamAudioOptions, usesUpstreamAudioOptions)
     }
 
     /// The phrase in use: the default when the field is empty.

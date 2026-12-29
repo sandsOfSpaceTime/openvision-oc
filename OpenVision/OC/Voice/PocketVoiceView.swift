@@ -152,7 +152,10 @@ struct PocketVoiceView: View {
         case .thinking: return "Say \"\(phrase), stop\" to cancel."
         case .speaking: return "Talk over it to interrupt."
         case .followUp: return "You can ask again without \"\(phrase)\"."
-        case .paused: return "Listening goes on when the interruption ends."
+        case .paused(let reasons):
+            return reasons.contains(.glassesOff)
+                ? "Put your glasses back on to go on. After 10 minutes it stops."
+                : "Listening goes on when the interruption ends."
         }
     }
 }
