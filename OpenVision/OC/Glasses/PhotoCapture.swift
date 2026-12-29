@@ -91,9 +91,14 @@ final class PhotoCapture: PocketCamera {
 
     private func startedSession() async throws -> (session: DeviceSession, isNew: Bool) {
         if let session {
-            if await resume(session) { return (session, false) }
-            try Task.checkCancellation()
-            OCLog.info(.glasses, "The paused session didn't start again in time: a new one takes its place")
+            if sessionProblem?.refusesPhotos == true {
+                // Only a new session says whether the glasses still refuse.
+                OCLog.info(.glasses, "The glasses refused the last photo: a new session takes its place")
+            } else {
+                if await resume(session) { return (session, false) }
+                try Task.checkCancellation()
+                OCLog.info(.glasses, "The paused session didn't start again in time: a new one takes its place")
+            }
             await endSession()
         }
         return (try await newSession(), true)
@@ -232,6 +237,8 @@ final class PhotoCapture: PocketCamera {
     // MARK: - One photo
 
     private func capture(with session: DeviceSession, isNew: Bool) async throws -> GlassesPhoto {
+        // A session can start although the glasses say that they're too hot, and says so before `run` listens.
+        if let sessionProblem, sessionProblem.refusesPhotos { throw sessionProblem }
         // A raw stream stops while the phone is locked, but only a raw frame can be a photo by itself.
         let isOnScreen = UIApplication.shared.applicationState == .active
         let config = StreamConfiguration(
@@ -241,7 +248,9 @@ final class PhotoCapture: PocketCamera {
         let run = PhotoRun(camera: camera, session: session)
         self.run = run
         defer { self.run = nil }
-        if session.state != .started { run.refuse(sessionProblem ?? .notConnected) }
+        if session.state != .started || sessionProblem?.refusesPhotos == true {
+            run.refuse(sessionProblem ?? .notConnected)
+        }
         return try await run.take(isNewSession: isNew)
     }
 

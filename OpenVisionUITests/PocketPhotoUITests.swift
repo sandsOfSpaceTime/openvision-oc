@@ -67,12 +67,20 @@ final class PocketPhotoUITests: MockGlassesUITestCase {
         let hot = await takePhoto()
         XCTAssertTrue(hot.contains("too hot"), hot)
         try await glasses.setThermalLevel(.none)
+        await assertPhotosWorkAgain()
+    }
 
+    func testALowBatteryRefusesPhotos() async throws {
+        let glasses = try await arm()
         try await glasses.setBatteryLevel(2)
         let empty = await takePhoto()
         XCTAssertTrue(empty.contains("battery"), empty)
         try await glasses.setBatteryLevel(80)
+        await assertPhotosWorkAgain()
+    }
 
+    @nonobjc
+    private func assertPhotosWorkAgain() async {
         XCTAssertTrue(element("voice.state").label.hasPrefix("Say"), "voice goes on")
         let photo = await takePhoto()
         XCTAssertTrue(photo.contains("1600 x 1200"), "and photos do, once the glasses allow them: \(photo)")
