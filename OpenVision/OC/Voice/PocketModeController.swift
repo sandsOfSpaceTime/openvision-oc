@@ -65,10 +65,15 @@ final class PocketModeController: ObservableObject {
     enum TimerName: Hashable {
         case machine(PocketMode.Timer)
         case endOfTurn, settle, noSpeech, stuck, utterance, sustainedSpeech
+        /// The glasses said that they came off a moment ago.
+        case comingOff
 
-        var isMachines: Bool {
-            if case .machine = self { return true }
-            return false
+        /// It has to do with what is being said, so a pause ends it.
+        var isAboutSpeech: Bool {
+            switch self {
+            case .machine, .comingOff: return false
+            case .endOfTurn, .settle, .noSpeech, .stuck, .utterance, .sustainedSpeech: return true
+            }
         }
     }
 
@@ -120,6 +125,8 @@ final class PocketModeController: ObservableObject {
     /// The request comes after the wake phrase, not after `mark`.
     private var isAfterWake = false
     private var request = ""
+    /// What the request was, if the recognizer takes all of it back.
+    private var withdrawn = WithdrawnRequest()
     private var isSettling = false
     private var lastSpeechEnd = Duration.zero
     private var lastWords = Duration.zero
@@ -137,7 +144,7 @@ final class PocketModeController: ObservableObject {
     private var stopReason: StopReason?
     /// Starts, or tries the microphone again, when the app is next on screen.
     private var startsOnScreen = false
-    private var wasWorn: Bool?
+    private var worn = WornState()
     private var batteryWarning = GlassesBatteryWarning()
     private var subscriptions: Set<AnyCancellable> = []
 
@@ -399,6 +406,7 @@ extension PocketModeController {
             cancel(.utterance)
             cancel(.sustainedSpeech)
             isSpeechSustained = false
+            withdrawn = WithdrawnRequest()
             startTimer(.noSpeech, Timing.noSpeech) { $0.capturedNothing() }
         case .thinking, .armed:
             endUtterance()
@@ -421,7 +429,7 @@ extension PocketModeController {
             }
         case .off, .paused:
             // The state machine looks after its own.
-            for timer in timers.keys where !timer.isMachines { cancel(timer) }
+            for timer in timers.keys where timer.isAboutSpeech { cancel(timer) }
             isSpeechOn = false
             isSpeechSustained = false
             // What was said before a pause has nothing to do with what comes after it.
@@ -442,10 +450,6 @@ extension PocketModeController {
                 self?.environment.surroundings.needsTime(false)
                 self?.handle(isBack ? .microphoneReturned : .microphoneRefused)
             }
-        case .muteListening:
-            environment.audio.isMuted = true
-        case .unmuteListening:
-            environment.audio.isMuted = false
         case .stopListening:
             tearDown(playing: .stopped)
             environment.surroundings.needsTime(false)
@@ -512,9 +516,9 @@ extension PocketModeController {
         timers.removeValue(forKey: name)?.cancel()
     }
 
+    /// Not the glasses': they can come off while Pocket mode is off.
     private func cancelAllTimers() {
-        timers.values.forEach { $0.cancel() }
-        timers = [:]
+        for timer in timers.keys where timer != .comingOff { cancel(timer) }
     }
 }
 
@@ -524,16 +528,22 @@ extension PocketModeController {
     /// Taking the glasses off pauses, if they are the microphone: on the phone's own it goes on.
     private func glassesChanged(_ reading: GlassesReading) {
         batteryWarning.update(reading.battery)
-        if let isWorn = reading.isWorn, isWorn != wasWorn {
-            let cameOff = wasWorn == true
-            wasWorn = isWorn
-            if isWorn {
-                handle(.glassesOn)
-            } else if cameOff, environment.audio.usesGlasses {
-                handle(.glassesOff)
+        if let isWorn = reading.isWorn {
+            switch worn.update(isWorn: isWorn) {
+            case .none: break
+            case .wait: startTimer(.comingOff, WornState.settle) { $0.glassesCameOff() }
+            case .ignored:
+                cancel(.comingOff)
+                OCLog.info(.glasses, "A short \"not worn\" was ignored")
+            case .putOn: handle(.glassesOn)
             }
         }
         if state == .armed { warnAboutBattery() }
+    }
+
+    private func glassesCameOff() {
+        guard worn.settled(), environment.audio.usesGlasses else { return }
+        handle(.glassesOff)
     }
 
     /// Once, and never into a reply.
@@ -563,6 +573,7 @@ extension PocketMode.Event {
 extension PocketModeController {
     /// The recognizer heard something, or revised what it heard.
     private func heard(_ piece: UtteranceTranscript.Piece) {
+        if state == .paused(.glassesOff) { heardWhileOff(piece) }
         guard state.isListening else { return }
         unheard = 0
         trace.add(piece, state: state.logName)
@@ -579,22 +590,49 @@ extension PocketModeController {
         }
     }
 
+    /// With the glasses off, only the wake phrase counts, and it means that they are worn (decision 126).
+    /// Nothing else of what is heard is followed, logged or shown.
+    private func heardWhileOff(_ piece: UtteranceTranscript.Piece) {
+        guard transcript.add(piece) else { return }
+        lastWords = now
+        if case .wake(let words) = matcher.update(transcript.text, isFinal: false, at: now) {
+            OCLog.info(.glasses, "The wake phrase came while the glasses said \"not worn\": their sensor was wrong")
+            OCLog.count(.wrongWornStates)
+            woke(words)
+            capture()
+        } else if piece.isFinal, transcript.wordCount > Self.longUtterance {
+            endUtterance()
+        } else if !isSpeechOn {
+            endUtteranceSoon()
+        }
+    }
+
+    private func woke(_ words: String) {
+        wakes = matcher.hits
+        OCLog.count(.wakes)
+        isAfterWake = true
+        request = words
+        handle(.wake)
+        if !isSpeechOn { environment.recognizer.finalize() }
+    }
+
     private func follow(_ text: String) {
         OCLog.debug(.voice, "Heard: \(text, privacy: .private)")
         // A reply that says the wake phrase must not wake the app.
         let isOwnVoice = state != .capturing && echoGuard.isSpeakingWakePhrase(at: now)
-        switch matcher.update(text, isFinal: false, at: now, ignoresWake: isOwnVoice) {
-        case .wake(let words):
+        let isCapturing = state == .capturing
+        switch matcher.update(
+            text, isFinal: false, at: now, ignoresWake: isOwnVoice, isCapturing: isCapturing
+        ) {
+        case .wake(let words) where isCapturing:
+            // Said again: the request goes on without it (decision 125). With no words yet, `capture` waits
+            // for them from now.
             wakes = matcher.hits
             OCLog.count(.wakes)
-            isAfterWake = true
-            request = words
-            if state == .capturing {
-                startTimer(.noSpeech, Timing.noSpeech) { $0.capturedNothing() }
-            } else {
-                handle(.wake)
-                if !isSpeechOn { environment.recognizer.finalize() }
-            }
+            if isAfterWake { request = words }
+            cancel(.noSpeech)
+        case .wake(let words):
+            woke(words)
         case .request(let words):
             if isAfterWake { request = words }
         case nil:
@@ -611,6 +649,10 @@ extension PocketModeController {
 
     /// Silero heard speech start.
     private func speechStarted() {
+        if state == .paused(.glassesOff) {
+            isSpeechOn = true
+            cancel(.utterance)
+        }
         guard state.isListening else { return }
         isSpeechOn = true
         isSettling = false
@@ -652,6 +694,10 @@ extension PocketModeController {
 
     /// Silero heard speech end, a moment ago.
     private func speechEnded() {
+        if state == .paused(.glassesOff) {
+            isSpeechOn = false
+            endUtteranceSoon()
+        }
         guard state.isListening else { return }
         isSpeechOn = false
         isSpeechSustained = false
@@ -746,10 +792,14 @@ extension PocketModeController {
     /// Takes the request as heard so far, and plans its end.
     private func capture() {
         guard state == .capturing else { return }
+        var heard = request
         if !isAfterWake {
-            request = matcher.withoutLeadingPhrase(isInterruption ? saidOverReply : transcript.text(afterWords: mark))
+            heard = matcher.withoutPhrase(transcript.text(afterWords: mark))
+            request = isInterruption ? matcher.withoutPhrase(saidOverReply) : heard
         }
         if !SpokenRequest.hasWords(request) { request = "" }
+        // Words after the wake phrase never went through the echo check.
+        withdrawn.update(request, heard: heard, heardAt: isAfterWake ? [] : speechMark.times(after: mark))
         heardText = request
         if request.isEmpty {
             // Its words were taken back: wait for new ones, as after the wake phrase.
@@ -805,6 +855,13 @@ extension PocketModeController {
 
     private func capturedNothing() {
         guard state == .capturing else { return }
+        // The recognizer took back what it had heard: it was said all the same (decision 125).
+        if let words = withdrawn.request(isEcho: { echoGuard.isEcho($0, heardAt: $1) }) {
+            OCLog.info(.voice, "The recognizer took the request back: its last words are sent")
+            request = words
+            finishRequest()
+            return
+        }
         OCLog.info(.voice, "Nothing was said after the wake phrase")
         handle(.speechEnded(request: ""))
     }

@@ -117,7 +117,7 @@ struct WakePhraseMatcherTests {
         ),
         Row(
             name: "The phrase said twice at once wakes once",
-            steps: [.final("Hey Jarvis hey Jarvis", at: 0, .wake(request: "hey Jarvis"))],
+            steps: [.final("Hey Jarvis hey Jarvis", at: 0, .wake(request: ""))],
             hits: 1
         ),
         Row(
@@ -134,8 +134,8 @@ struct WakePhraseMatcherTests {
             name: "A phrase first heard in the cooldown stays ignored as the utterance grows",
             steps: [
                 .partial("Hey Jarvis stop", at: 0, .wake(request: "stop")),
-                .partial("Hey Jarvis stop hey Jarvis", at: 1.5, .request("stop hey Jarvis")),
-                .partial("Hey Jarvis stop hey Jarvis what time", at: 2.5, .request("stop hey Jarvis what time"))
+                .partial("Hey Jarvis stop hey Jarvis", at: 1.5),
+                .partial("Hey Jarvis stop hey Jarvis what time", at: 2.5, .request("stop what time"))
             ],
             hits: 1
         ),
@@ -216,5 +216,78 @@ struct WakePhraseMatcherTests {
         #expect(WakePhraseMatcher(phrase: "Open-Claw").phraseWords == ["open", "claw"])
         #expect(WakePhraseMatcher(phrase: "!!!").phraseWords == ["hey", "jarvis"])
         #expect(WakePhraseMatcher(phrase: "").phraseWords == ["hey", "jarvis"])
+    }
+
+    // MARK: The phrase in the middle of a request (decision 125)
+
+    /// One request being captured: what each transcript leaves of it.
+    private func capture(_ transcripts: [(String, Double)]) -> (request: String, hits: Int) {
+        var matcher = WakePhraseMatcher()
+        var request = ""
+        for (index, step) in transcripts.enumerated() {
+            let update = matcher.update(
+                step.0, isFinal: false, at: .seconds(step.1), isCapturing: index > 0
+            )
+            switch update {
+            case .wake(let words), .request(let words): request = words
+            case nil: break
+            }
+        }
+        return (request, matcher.hits)
+    }
+
+    @Test("Build 9.1, 12:59:25: 25 s of speech, the phrase again at the end, and nothing after it")
+    func phraseAtTheEnd() {
+        let captured = capture([
+            ("Hey Jarvis", 0),
+            ("Hey Jarvis plan a trip to Kerala", 5),
+            ("Hey Jarvis plan a trip to Kerala with two days in Munnar", 12),
+            ("Hey Jarvis plan a trip to Kerala with two days in Munnar hey Jarvis", 19)
+        ])
+        #expect(captured.request == "plan a trip to Kerala with two days in Munnar")
+    }
+
+    @Test("Build 9.1, 13:31:38: the phrase in the middle, and the request goes on")
+    func phraseInTheMiddle() {
+        let captured = capture([
+            ("Hey Jarvis", 0),
+            ("Hey Jarvis, plan a trip to Kerala,", 5),
+            ("Hey Jarvis, plan a trip to Kerala, hey Jarvis, with two days in Munnar.", 28)
+        ])
+        #expect(captured.request == "plan a trip to Kerala, with two days in Munnar.")
+    }
+
+    @Test("Two repeats, one of them within the cooldown")
+    func twoRepeats() {
+        let captured = capture([
+            ("Hey Jarvis what", 0),
+            ("Hey Jarvis what hey Jarvis time", 1),
+            ("Hey Jarvis what hey Jarvis time is hey Jarvis it", 4)
+        ])
+        #expect(captured.request == "what time is it")
+    }
+
+    @Test("Only the phrase, over and over, leaves nothing to send")
+    func onlyThePhrase() {
+        #expect(capture([("Hey Jarvis", 0), ("Hey Jarvis hey Jarvis", 3), ("Hey Jarvis hey Jarvis.", 4)]).request.isEmpty)
+    }
+
+    @Test("When the recognizer takes the first phrase back, the words after it stay")
+    func firstPhraseTakenBack() {
+        let captured = capture([
+            ("Hey Jarvis play the news", 0),
+            ("Hey Jarvis play the news hey Jarvis in Hindi", 5),
+            ("Hey Travis play the news hey Jarvis in Hindi please", 6)
+        ])
+        #expect(captured.request == "play the news in Hindi please")
+    }
+
+    @Test("Text without the phrase, wherever it is")
+    func withoutPhrase() {
+        let matcher = WakePhraseMatcher()
+        #expect(matcher.withoutPhrase("Hey Jarvis, and tomorrow?") == "and tomorrow?")
+        #expect(matcher.withoutPhrase("And tomorrow? Hey Jarvis. In Pune") == "And tomorrow? In Pune")
+        #expect(matcher.withoutPhrase("And tomorrow?") == "And tomorrow?")
+        #expect(matcher.withoutPhrase("Hey Jarvis.").isEmpty)
     }
 }

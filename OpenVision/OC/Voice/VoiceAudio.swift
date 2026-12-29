@@ -17,8 +17,6 @@ protocol PocketAudio: AnyObject {
     var inputName: String { get }
     /// The microphone in use is a Bluetooth hands-free one: the glasses'.
     var usesGlasses: Bool { get }
-    /// Drops what the microphone hears, and keeps it open.
-    var isMuted: Bool { get set }
     /// True once Silero is loaded and says when you speak.
     var detectsSpeech: Bool { get }
     var events: PocketAudioEvents { get set }
@@ -107,7 +105,6 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
     private let now: @MainActor () -> Duration
     private let detector: SpeechActivityDetector?
     private let usesUpstreamOptions: @MainActor () -> Bool
-    private let mute = Mute()
     private var policy = AudioRestartPolicy()
     private var feed: VoiceEngineHost.Feed?
     private var observers: [any NSObjectProtocol] = []
@@ -158,33 +155,11 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
 
     var detectsSpeech: Bool { detector?.isAvailable ?? false }
 
-    var isMuted: Bool {
-        get { mute.isOn }
-        set {
-            mute.isOn = newValue
-            detector?.reset()
-        }
-    }
-
-    /// Read on the audio thread.
-    private final class Mute: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = false
-
-        var isOn: Bool {
-            get { lock.withLock { value } }
-            set { lock.withLock { value = newValue } }
-        }
-    }
-
     // MARK: - Lifecycle
 
     func start(feed: @escaping @Sendable (AVAudioPCMBuffer) -> Void) async throws {
         let detector = detector
-        let mute = mute
-        mute.isOn = false
         self.feed = { buffer in
-            guard !mute.isOn else { return }
             detector?.feed(buffer)
             feed(buffer)
         }

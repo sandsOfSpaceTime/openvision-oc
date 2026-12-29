@@ -47,7 +47,8 @@ public struct PocketMode: Sendable, Equatable {
 
         /// A phone call, Siri or "Hey Meta" took the audio.
         public static let interruption = PauseReasons(rawValue: 1 << 0)
-        /// The glasses were taken off.
+        /// The glasses were taken off. The microphone stays open, because without it iOS would suspend a
+        /// locked phone's app, and only the wake phrase counts: it means that they are worn after all.
         public static let glassesOff = PauseReasons(rawValue: 1 << 1)
     }
 
@@ -93,7 +94,7 @@ public struct PocketMode: Sendable, Equatable {
         case start
         /// "Stop OpenVision".
         case stop
-        /// The wake phrase was heard.
+        /// The wake phrase was heard. With the glasses off too: then their worn state is wrong.
         case wake
         /// You started talking (used in Follow-up).
         case speechStarted
@@ -134,10 +135,6 @@ public struct PocketMode: Sendable, Equatable {
         case resumeListening
         /// Lets everything go, with the stopped cue.
         case stopListening
-        /// Keeps the microphone open and drops what it hears: with it closed, iOS would suspend a locked
-        /// phone's app, which then couldn't notice the glasses going back on.
-        case muteListening
-        case unmuteListening
         case play(Cue)
         /// `chat.send`; `interruptRun` asks for queueMode `interrupt`, because an earlier run is
         /// still going (docs/fork/PLAN.md section 6).
@@ -160,6 +157,19 @@ public struct PocketMode: Sendable, Equatable {
     public private(set) var isConnected: Bool
     /// A request was sent and its run hasn't ended, even if the app stopped waiting for it.
     public private(set) var runInProgress: Bool
+    /// Set while the glasses say "not worn" and the wake phrase has said otherwise.
+    private var wrongWornState: WrongWornState?
+
+    /// Glasses left off, with a voice nearby that said the wake phrase, must still stop Pocket mode. So
+    /// `glassesOffLimit` goes on, counted from the last turn.
+    private struct WrongWornState: Sendable, Equatable {
+        /// The timer runs.
+        var isCounting = false
+        /// The time was over during a request or a reply.
+        var isOver = false
+        /// A turn began since the timer started.
+        var hadTurn = false
+    }
 
     public init(settings: Settings = Settings(), isConnected: Bool) {
         self.init(state: .off, isConnected: isConnected, runInProgress: false, settings: settings)
@@ -174,6 +184,12 @@ public struct PocketMode: Sendable, Equatable {
 
     /// Applies `event` and returns the actions to take, in order.
     public mutating func handle(_ event: Event) -> [Action] {
+        let old = state
+        let actions = apply(event)
+        return actions + limitWrongWornState(from: old, event, actions)
+    }
+
+    private mutating func apply(_ event: Event) -> [Action] {
         switch event {
         case .start, .stop, .microphoneRefused, .microphoneMoved:
             lifecycle(event)
@@ -273,6 +289,8 @@ extension PocketMode {
 
     private mutating func pausing(_ event: Event) -> [Action] {
         switch event {
+        case .glassesOff where wrongWornState != nil:
+            []
         case .interruptionBegan:
             pause(.interruption)
         case .interruptionEnded:
@@ -306,9 +324,38 @@ extension PocketMode {
             return move(to: .capturing, [.stopPlayback, .abortRun, .play(.capturing)])
         case .followUp:
             return move(to: .capturing, [.cancelTimers, .play(.capturing)])
+        case .paused(.glassesOff):
+            wrongWornState = WrongWornState()
+            return move(to: .capturing, [.cancelTimers, .play(.capturing)])
         case .off, .capturing, .paused:
             return []
         }
+    }
+
+    /// What `wrongWornState` adds to a transition: its timer, or the stop when the time was over.
+    private mutating func limitWrongWornState(from old: State, _ event: Event, _ actions: [Action]) -> [Action] {
+        guard var wrong = wrongWornState else { return [] }
+        defer { wrongWornState = state == .off || event == .glassesOn ? nil : wrong }
+        if event == .glassesOn { return [] }
+        if actions.contains(.cancelTimers) { wrong.isCounting = false }
+        if case .thinking = state { wrong.hadTurn = true }
+        if actions.contains(.abortRun) { wrong.hadTurn = true }
+        if event == .timeout(.glassesOff) {
+            wrong.isCounting = false
+            wrong.isOver = true
+        }
+        let isFirst = old == .paused(.glassesOff) && state == .capturing
+        guard isFirst || state == .armed else { return [] }
+        if wrong.isOver, !wrong.hadTurn {
+            return stayedOff()
+        }
+        guard wrong.hadTurn || !wrong.isCounting else { return [] }
+        wrong = WrongWornState(isCounting: true)
+        return [startTimer(.glassesOff)]
+    }
+
+    private mutating func stayedOff() -> [Action] {
+        move(to: .off, [.cancelTimers, .stopPlayback, .stopListening, .postResumeNotification])
     }
 
     private mutating func speechEnded(_ request: String) -> [Action] {
@@ -363,7 +410,7 @@ extension PocketMode {
         case (_, .longInterruption) where isPaused(by: .interruption):
             return [.postResumeNotification]
         case (_, .glassesOff) where isPaused(by: .glassesOff):
-            return move(to: .off, [.cancelTimers, .stopPlayback, .stopListening, .postResumeNotification])
+            return stayedOff()
         default:
             return []
         }
@@ -382,12 +429,12 @@ extension PocketMode {
         case let .paused(reasons):
             // An interruption that starts again ends an attempt to resume.
             guard isInterruption || !reasons.contains(reason) else { return [] }
-            return move(to: .paused(reasons.union(reason)), [
-                isInterruption ? .pauseListening : .muteListening,
-                startTimer(isInterruption ? .longInterruption : .glassesOff)
-            ])
+            return move(
+                to: .paused(reasons.union(reason)),
+                isInterruption ? [.pauseListening, startTimer(.longInterruption)] : [startTimer(.glassesOff)]
+            )
         case .armed, .capturing, .thinking, .speaking, .followUp:
-            let quiet: [Action] = isInterruption ? [.pauseListening] : [.play(.stopped), .muteListening]
+            let quiet: [Action] = isInterruption ? [.pauseListening] : [.play(.stopped)]
             return move(
                 to: .paused(reason),
                 [.cancelTimers, .stopPlayback] + quiet + [startTimer(isInterruption ? .longInterruption : .glassesOff)]
@@ -397,11 +444,10 @@ extension PocketMode {
 
     private mutating func resume(_ reason: PauseReasons, cue: Cue) -> [Action] {
         guard case let .paused(reasons) = state, reasons.contains(reason) else { return [] }
-        let hearing: [Action] = reason == .glassesOff ? [.unmuteListening] : []
         let remaining = reasons.subtracting(reason)
         guard remaining.isEmpty else {
-            return move(to: .paused(remaining), hearing)
+            return move(to: .paused(remaining), [])
         }
-        return move(to: .armed, [.cancelTimers] + hearing + [.play(cue)])
+        return move(to: .armed, [.cancelTimers, .play(cue)])
     }
 }

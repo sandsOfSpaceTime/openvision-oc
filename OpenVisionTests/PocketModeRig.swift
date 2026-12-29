@@ -54,7 +54,6 @@ final class FakeAudio: PocketAudio {
     var isVoiceProcessingOn = true
     var inputName = "Test glasses"
     var usesGlasses = true
-    var isMuted = false
     var detectsSpeech = true
     var events = PocketAudioEvents()
     var error: (any Error)?

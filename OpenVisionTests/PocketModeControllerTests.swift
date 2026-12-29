@@ -373,6 +373,53 @@ final class PocketModeControllerTests: XCTestCase {
         }
     }
 
+    // MARK: The wake phrase again, and words taken back
+
+    /// Build 9.1, 12:59:25: 25 s of speech ended as "Nothing was said after the wake phrase".
+    func testTheWakePhraseAtTheEndOfARequestKeepsIt() async throws {
+        let socket = try await rig.armed()
+        await rig.pass(.milliseconds(500))
+        rig.audio.events.speechStarted()
+        rig.hear("Hey Jarvis plan a trip to Kerala")
+        await rig.pass(.seconds(3))
+        rig.hear("Hey Jarvis plan a trip to Kerala hey Jarvis")
+        await rig.pass(.milliseconds(300))
+        rig.audio.events.speechEnded()
+        rig.hear("Hey Jarvis, plan a trip to Kerala, hey Jarvis.", final: true)
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("plan a trip to Kerala,", on: socket)
+    }
+
+    func testTheWakePhraseInAFollowUpKeepsWhatCameBefore() async throws {
+        let (socket, run) = try await speaking()
+        final("One is here. Two is next.", run: run, seq: 2, on: socket)
+        await rig.settle()
+        rig.speaker.finishAll()
+        await rig.eventually("follow-up") { pocketMode.state == .followUp }
+        await rig.pass(.seconds(2))
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        rig.hear("And tomorrow hey Jarvis in Pune")
+        rig.audio.events.speechEnded()
+        rig.hear("And tomorrow, hey Jarvis, in Pune?", final: true)
+        await rig.pass(.milliseconds(1_200))
+        try await assertSent("And tomorrow, in Pune?", on: socket)
+    }
+
+    func testARequestTheRecognizerTakesBackIsStillSent() async throws {
+        let socket = try await rig.armed()
+        await rig.pass(.milliseconds(500))
+        rig.audio.events.speechStarted()
+        rig.hear("Hey Jarvis turn on the lights")
+        await rig.pass(.milliseconds(500))
+        rig.hear("Hey Jarvis")
+        rig.audio.events.speechEnded()
+        await rig.pass(.seconds(5))
+        XCTAssertEqual(pocketMode.state, .capturing, "it waits for words first")
+        await rig.pass(.seconds(2))
+        try await assertSent("turn on the lights", on: socket)
+    }
+
     func testARequestIsNeverSentEmpty() async throws {
         _ = try await rig.armed()
         await rig.pass(.milliseconds(500))

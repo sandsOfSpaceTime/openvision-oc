@@ -58,7 +58,6 @@ private final class SilentAudio: PocketAudio {
     var isVoiceProcessingOn: Bool { true }
     var inputName: String { "Mock glasses" }
     var usesGlasses: Bool { true }
-    var isMuted = false
     var detectsSpeech: Bool { true }
     var events = PocketAudioEvents()
 

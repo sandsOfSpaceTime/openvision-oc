@@ -358,7 +358,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 - Make the glasses the preferred input whenever they are connected, and show the active input on screen.
 - All engine and session work runs on one queue, off the main thread, and audio notifications are observed without making the poster wait: an engine waits for its observers, so an observer on the main queue can deadlock the app (decision 106).
 - A route notification alone never restarts the engine, because starting voice processing sets some off. Once the route has settled (0.3 s without a notification, 3 s at most), restart only if the input or output device changed or the engine stopped. After 3 quick restarts on a route, run without voice processing, and try it again at 5, 20 and 60 s while nobody is speaking (decision 107). Starting voice processing on the glasses can move the route off them for a moment: give it 2 s to come back and start the same engine again, without counting that as a failure. Wait a little longer each time for a microphone that isn't ready (decision 120).
-- Pause listening when the glasses are taken off (the toolkit's worn state) and resume when they are back on, if the glasses are the microphone. The microphone stays open meanwhile and what it hears is dropped; after 10 minutes Pocket mode stops (decision 111).
+- Pause listening when the glasses have been off for 2 s (the toolkit's worn state) and resume when they are back on, if the glasses are the microphone. The microphone stays open meanwhile, but only the wake phrase counts: it means that the worn state is wrong, and the request is taken. Everything else is dropped, and after 10 minutes, or 10 minutes after the last turn if the wake phrase woke it, Pocket mode stops (decisions 111 and 126).
 
 **Speech recognition**
 
@@ -372,7 +372,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 - Default "Hey Jarvis", changeable in settings. Two words with clear consonants trigger more reliably than one short word.
 - Match on normalised words (lowercase, no punctuation, "open claw" equals "openclaw"). Words said right after the phrase in the same breath become the start of the request.
-- After a trigger, ignore the phrase for 2 seconds so a repeated word doesn't trigger twice.
+- After a trigger, ignore the phrase for 2 seconds so a repeated word doesn't trigger twice. Said again during a request, only the phrase is left out: the words before it stay (decision 125).
 - Count every trigger in Diagnostics. If false triggers exceed one an hour, evaluate a dedicated keyword spotter (experiment in section 14).
 
 **End of turn and barge-in**

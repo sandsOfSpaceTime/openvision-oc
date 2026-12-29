@@ -367,7 +367,7 @@ final class DeviceSpeechSession: RecognizerSession {
         begin()
     }
 
-    /// With the glasses off the microphone is muted for minutes, and iOS ends a task that hears nothing.
+    /// The microphone can be silent for minutes, as during a call, and iOS ends a task that hears nothing.
     /// The next one starts with the next sound, which itself is lost: a few hundredths of a second.
     private func beginWithSound() {
         isWaitingForSound = true

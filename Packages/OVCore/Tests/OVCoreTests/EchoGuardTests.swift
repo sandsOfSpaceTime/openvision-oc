@@ -107,8 +107,8 @@ struct EchoGuardTests {
         let update = matcher.update("say hey jarvis to hey jarvis stop", isFinal: false, at: .seconds(1))
         #expect(update == .wake(request: "stop"))
         #expect(matcher.hits == 1)
-        #expect(matcher.withoutLeadingPhrase("Hey Jarvis, stop") == "stop")
-        #expect(matcher.withoutLeadingPhrase("Ask hey Jarvis") == "Ask hey Jarvis")
+        #expect(matcher.withoutPhrase("Hey Jarvis, stop") == "stop")
+        #expect(matcher.withoutPhrase("Ask hey Jarvis") == "Ask")
         #expect(matcher.isIn("so hey, Jarvis"))
     }
 }
