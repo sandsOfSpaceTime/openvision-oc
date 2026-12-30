@@ -54,6 +54,7 @@ enum Step: String, CaseIterable, Sendable {
     case messageToolLong = "message-tool-long"
     case preamble
     case reset
+    case brief
     case revoke
 
     /// The most a step may take before the probe gives up; run.sh's timeouts are a little longer.
@@ -64,7 +65,7 @@ enum Step: String, CaseIterable, Sendable {
         case .drop, .finishedOffline, .longOffline, .messageToolOffline, .messageToolLong, .preamble, .reset,
              .typed:
             .seconds(90)
-        case .pair, .revoke, .stopWord, .messageTool:
+        case .pair, .revoke, .stopWord, .messageTool, .brief:
             .seconds(120)
         case .pairRemote:
             .seconds(150)
@@ -80,7 +81,7 @@ enum Step: String, CaseIterable, Sendable {
     }
 
     var needsTexts: Bool {
-        [.longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset].contains(self)
+        [.longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset, .brief].contains(self)
     }
 }
 

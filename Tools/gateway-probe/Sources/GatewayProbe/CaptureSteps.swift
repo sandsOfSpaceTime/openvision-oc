@@ -17,6 +17,7 @@ struct ProbeTexts: Decodable, Sendable {
     let longMessage: String
     let followup: String
     let preamble: String
+    let brief: String
 
     init(path: String) throws {
         guard let data = FileManager.default.contents(atPath: path),
@@ -115,6 +116,8 @@ extension ProbeSession {
             try await preamble()
         case .reset:
             try await reset()
+        case .brief:
+            try await brief()
         default:
             throw ProbeFailure("not a capture step")
         }
@@ -221,6 +224,41 @@ extension ProbeSession {
                 || payload["deltaText"]?.string?.contains(text) == true
         }
         Output.line("\(label): the run's chat events \(carried ? "carried" : "never carried") the message")
+    }
+
+    // MARK: A cron job's message
+
+    /// run.sh adds the cron job that docs/fork/openclaw/glasses-voice describes, and runs it. Its
+    /// message must reach the app as an assistant session.message that names a run the app didn't
+    /// start, because that is how Pocket mode knows a message you didn't ask for (decision 136).
+    private func brief() async throws {
+        let texts = try texts()
+        try await startConnected()
+        try await subscribed()
+        try handOff("ready-brief", "connected")
+        Output.line("connected; waiting for the cron job's message")
+        let payload = try await waitFor("the cron job's message", within: .seconds(75)) {
+            assistantSessionMessages().first
+        }
+        try await Task.sleep(for: Self.settleTime)
+        guard let message = payload["message"] else { throw ProbeFailure("session.message without a message") }
+        let run = payload["runId"]?.string ?? message.metadata?["runId"]?.string
+        let kind = run.map { $0.hasPrefix("cron:") ? "a cron run" : "another run" } ?? "no run"
+        Output.line("brief: \(message.messageShape), names \(kind)")
+        Output.line("brief: \(assistantSessionMessages().count) assistant messages came")
+        let events = transport.eventPayloads(GatewayEventName.chat)
+        let states = events.compactMap { $0["state"]?.string }
+        Output.line("brief: \(events.count) chat events came: \(states.isEmpty ? "none" : states.joined(separator: ", "))")
+        guard message.contentText == texts.brief else {
+            throw ProbeFailure("the message has \(message.contentText.count) characters; the brief has \(texts.brief.count)")
+        }
+        guard run != nil else { throw ProbeFailure("the message names no run") }
+        let reported = self.events.sessionMessages.filter { $0.text == texts.brief }
+        guard reported.count == 1, reported[0].runId == run else {
+            throw ProbeFailure("the client reported the message \(reported.count) times")
+        }
+        try checkShown(texts.brief, label: "brief")
+        await client.stop()
     }
 
     // MARK: Long reply, finished offline

@@ -49,7 +49,7 @@ extension ProbeSession {
             try await stopWord()
         case .typed:
             try await typed()
-        case .longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset:
+        case .longOffline, .messageTool, .messageToolOffline, .messageToolLong, .preamble, .reset, .brief:
             try await runCaptureStep()
         case .revoke:
             try await revoke()

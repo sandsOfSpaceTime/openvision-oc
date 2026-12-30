@@ -11,7 +11,9 @@
 //     haiku and then a short message, two message calls in one turn (OpenClaw ends a run after a
 //     message-tool send, so a short message after it can only come from the same turn);
 //   - "Contract test message-tool long turn.": the message tool sends about 9,500 characters;
-//   - "Contract test preamble turn.": a line of text before the exec call, then as message-tool.
+//   - "Contract test preamble turn.": a line of text before the exec call, then as message-tool;
+//   - "[voice] Morning brief: ...", the cron job's message (docs/fork/openclaw/glasses-voice): two
+//     sentences.
 // A turn's stage is the number of tool results after its user message, so the model keeps no
 // state. Chunk shapes follow OpenClaw 2026.11.3's scripts/e2e/mock-openai-server.mjs (MIT; see
 // THIRD_PARTY_NOTICES.md). No dependencies; it listens on 127.0.0.1 only and logs paths, counts,
@@ -44,6 +46,7 @@ const MESSAGE = "Grey clouds gather low\nRain drums on the tin rooftop\nThe rive
 const LONG_MESSAGE = longText("Line", 66);
 const FOLLOWUP = "I sent the haiku above.";
 const PREAMBLE = "Counting the words first.";
+const BRIEF = "You have three tasks today. The review of the premium mapping is due at five.";
 const COUNT_COMMAND = "printf '%s\\n' 'Grey clouds gather low' | wc -w";
 
 const SCENARIOS = new Map([
@@ -53,10 +56,11 @@ const SCENARIOS = new Map([
   ["Contract test message-tool followup turn.", { name: "message-tool-followup", message: MESSAGE, ending: "", followup: FOLLOWUP }],
   ["Contract test message-tool long turn.", { name: "message-tool-long", message: LONG_MESSAGE, ending: "" }],
   ["Contract test preamble turn.", { name: "preamble", message: MESSAGE, ending: "", preamble: PREAMBLE }],
+  ["[voice] Morning brief:", { name: "brief" }],
 ]);
 
-/** In every prompt the probe sends (Steps.swift and CaptureSteps.swift). */
-const PROBE_MARK = "Contract test";
+/** In every prompt the probe sends (Steps.swift and CaptureSteps.swift), and in the cron job's. */
+const PROBE_MARKS = ["Contract test", "[voice] Morning brief:"];
 const MODEL = "fake-model";
 const WORD_DELAY_MS = 200;
 const LONG_CHUNKS = 40;
@@ -76,6 +80,7 @@ if (process.argv[2] === "--texts") {
       longMessage: LONG_MESSAGE,
       followup: FOLLOWUP,
       preamble: PREAMBLE,
+      brief: BRIEF,
     }),
   );
   process.exit(0);
@@ -153,8 +158,8 @@ function shapeOf(message) {
 
 /**
  * The scenario the probe's latest prompt asks for, and how many tool results follow it. Every
- * probe prompt contains PROBE_MARK; user messages without it are context the gateway added, and
- * are skipped.
+ * probe prompt contains one of PROBE_MARKS; user messages without one are context the gateway added,
+ * and are skipped.
  */
 function readTurn(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -168,7 +173,7 @@ function readTurn(body) {
     }
     if (message?.role === "user") {
       const text = textOf(message.content);
-      if (!text.includes(PROBE_MARK)) {
+      if (!PROBE_MARKS.some((mark) => text.includes(mark))) {
         skipped += 1;
         continue;
       }
@@ -295,6 +300,10 @@ async function serveScenario(res, body, scenario, stage) {
   const includeUsage = body.stream_options?.include_usage === true;
   if (scenario.name === "long") {
     await streamChunks(res, includeUsage, LONG_ANSWER);
+    return;
+  }
+  if (scenario.name === "brief") {
+    streamText(res, includeUsage, BRIEF);
     return;
   }
   const tools = declaredTools(body);
