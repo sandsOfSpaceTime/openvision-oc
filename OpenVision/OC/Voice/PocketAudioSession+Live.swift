@@ -38,7 +38,7 @@ extension PocketAudioSession {
             isHandsFree: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType == .bluetoothHFP },
             isPrivate: {
                 let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-                return isPrivate(outputs.map { (type: $0.portType, name: $0.portName) })
+                return areHeadsets(outputs.map { (type: $0.portType, name: $0.portName) })
             }
         )
     }
@@ -46,7 +46,7 @@ extension PocketAudioSession {
     /// Whether only the person wearing them hears `outputs` (docs/fork/DECISIONS.md 136). Music over Bluetooth
     /// can go to a loudspeaker, so there only the glasses' names count. A car kit or a loudspeaker for
     /// calls says it is hands-free, as a headset does, and can't be told from one.
-    static func isPrivate(_ outputs: [(type: AVAudioSession.Port, name: String)]) -> Bool {
+    static func areHeadsets(_ outputs: [(type: AVAudioSession.Port, name: String)]) -> Bool {
         !outputs.isEmpty && outputs.allSatisfy { output in
             switch output.type {
             case .bluetoothHFP, .bluetoothLE, .headphones: return true

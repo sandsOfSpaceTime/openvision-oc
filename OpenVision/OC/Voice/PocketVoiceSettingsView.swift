@@ -105,7 +105,7 @@ struct PocketVoiceSettingsView: View {
             } footer: {
                 Text("Such as a morning brief from your agent. Only through the glasses or another headset, and only "
                      + "while the glasses say that they're worn. A message waits up to 10 minutes for that; Chat and "
-                     + "History have it either way.")
+                     + "History have it either way. A change applies the next time Pocket mode starts.")
             }
 
             Section {

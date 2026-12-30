@@ -310,7 +310,7 @@ final class PocketBriefingTests: XCTestCase {
 
     func testOnlyHeadsetsArePrivate() {
         func isPrivate(_ ports: (AVAudioSession.Port, String)...) -> Bool {
-            PocketAudioSession.isPrivate(ports.map { (type: $0.0, name: $0.1) })
+            PocketAudioSession.areHeadsets(ports.map { (type: $0.0, name: $0.1) })
         }
         XCTAssertTrue(isPrivate((.bluetoothHFP, "Ray-Ban | Meta")))
         XCTAssertTrue(isPrivate((.headphones, "Headphones")))
