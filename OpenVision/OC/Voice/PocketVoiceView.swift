@@ -43,6 +43,9 @@ struct PocketVoiceView: View {
                     .frame(maxWidth: .infinity)
                     .padding()
                 }
+                #if DEBUG
+                if MockPhotoButton.isShown { MockPhotoButton() }
+                #endif
                 button
             }
             .navigationTitle("Voice")

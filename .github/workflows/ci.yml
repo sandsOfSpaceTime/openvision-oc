@@ -1,6 +1,6 @@
 name: CI
 
-# Compiles the app and its test target on every pull request and push to main, so a PR that
+# Compiles the app and its test target on every pull request, so a PR that
 # doesn't build never reaches a reviewer. The app is built for a generic iOS device with code
 # signing off: that proves the code compiles against the SDK without needing certificates,
 # and it matches how the app is actually run (on a phone; the simulator can't do Bluetooth
@@ -19,19 +19,29 @@ name: CI
 #              project from project.yml first
 #              (.github/actions/xcode-project).
 #   changes  - skips the macos job for pull requests that change only Markdown, docs/ or OVCore
-#              code (decision 27). Pushes to main always run it.
+#              code (decision 27), and for pushes to main, where the pull request already ran it and
+#              TestFlight needs the Mac (decision 123).
 #   lint     - SwiftLint on the fork's own code (OpenVision/OC, Packages/OVCore)
 #   pins     - every package and action pinned exactly
 #   secrets  - gitleaks on the fork's own commits and the current files
+# Every Sunday, and by hand, it all runs on main: pull requests and TestFlight can read only their own
+# caches and main's, so main's have to stay alive (decision 123).
 # Every action is pinned to a full commit SHA.
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    # 01:17 UTC on Sundays. GitHub deletes a cache nobody read for 7 days. This run reads main's, or
+    # saves new ones when they're gone or project.yml or Package.resolved changed. GitHub turns a
+    # public repository's schedules off after 60 days without activity.
+    - cron: '17 1 * * 0'
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # With the event, so that a push to main doesn't cancel the weekly run.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -65,6 +75,11 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            echo "The pull request ran the macOS job already (decision 123)."
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$EVENT" != pull_request ]; then
             echo "A $EVENT event always runs the macOS job."
             echo "macos=true" >> "$GITHUB_OUTPUT"
@@ -80,7 +95,7 @@ jobs:
   macos:
     name: Xcode project, device build, simulator tests
     needs: changes
-    # Runs unless the changes job found only docs.
+    # Runs unless the changes job found only docs, or a push to main.
     if: needs.changes.outputs.macos != 'false'
     runs-on: macos-26
     # In session 1.1, cold runs took about 10 minutes for the device build and 20 for the tests.
@@ -114,6 +129,31 @@ jobs:
           path: DerivedData
           key: deriveddata-${{ runner.os }}-${{ hashFiles('project.yml', 'OpenVision.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
           restore-keys: deriveddata-${{ runner.os }}-
+
+      - name: Say which caches were there
+        # A cold build takes about 30 minutes: say so, instead of only being slow.
+        env:
+          SPM_HIT: ${{ steps.spm-cache.outputs.cache-hit }}
+          SPM_KEY: ${{ steps.spm-cache.outputs.cache-matched-key }}
+          DERIVEDDATA_HIT: ${{ steps.deriveddata-cache.outputs.cache-hit }}
+          DERIVEDDATA_KEY: ${{ steps.deriveddata-cache.outputs.cache-matched-key }}
+        run: |
+          say() {
+            if [ "$2" = true ]; then
+              echo "| $1 | hit |"
+            elif [ -n "$3" ]; then
+              echo "| $1 | an older one |"
+            else
+              echo "| $1 | none, so this build is cold |"
+              echo "::warning::No $1 cache: this build is cold. The weekly run on main saves one (decision 123)." >&2
+            fi
+          }
+          {
+            echo "| Cache | Found |"
+            echo "| --- | --- |"
+            say "Swift packages" "$SPM_HIT" "$SPM_KEY"
+            say "DerivedData" "$DERIVEDDATA_HIT" "$DERIVEDDATA_KEY"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare the Xcode project
         id: prepare

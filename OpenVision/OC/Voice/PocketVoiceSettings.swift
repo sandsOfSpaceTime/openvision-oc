@@ -19,6 +19,10 @@ struct PocketVoiceSettings: Codable, Equatable {
     var followUpWindow = 6.0
     var stillWorkingAfter = 30.0
     var giveUpAfter = 120.0
+    /// More phrases that take a photo, separated by commas.
+    var photoPhrases = PhotoIntent.defaultList
+    /// Adds each photo to the phone's library. Otherwise it is only in memory until it is sent.
+    var savesPhotos = false
     /// For testing: the audio session with upstream's options, the phone's speaker by default among them
     /// (docs/fork/DECISIONS.md 121).
     var usesUpstreamAudioOptions = false
@@ -37,6 +41,8 @@ struct PocketVoiceSettings: Codable, Equatable {
         followUpWindow = read(.followUpWindow, followUpWindow)
         stillWorkingAfter = read(.stillWorkingAfter, stillWorkingAfter)
         giveUpAfter = read(.giveUpAfter, giveUpAfter)
+        photoPhrases = read(.photoPhrases, photoPhrases)
+        savesPhotos = read(.savesPhotos, savesPhotos)
         usesUpstreamAudioOptions = read(.usesUpstreamAudioOptions, usesUpstreamAudioOptions)
     }
 

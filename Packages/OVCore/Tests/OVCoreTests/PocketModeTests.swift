@@ -45,7 +45,7 @@ struct PocketModeTests {
     static let longInterruption = Action.startTimer(.longInterruption, .seconds(20))
     static let glassesTimer = Action.startTimer(.glassesOff, .seconds(600))
     static let pause: [Action] = [.cancelTimers, .stopPlayback, .pauseListening, longInterruption]
-    static let takeOff: [Action] = [.cancelTimers, .stopPlayback, .play(.stopped), .muteListening, glassesTimer]
+    static let takeOff: [Action] = [.cancelTimers, .stopPlayback, .play(.stopped), glassesTimer]
     static let toOff: [Action] = [.cancelTimers, .stopPlayback, .stopListening]
     static let refused: [Action] = toOff + [.postResumeNotification, .logMicrophoneRefused]
     static let forgotten: [Action] = toOff + [.postResumeNotification]
@@ -159,14 +159,16 @@ struct PocketModeTests {
         Row(from: .paused(.interruption), event: .microphoneReturned, next: .armed,
             actions: [.cancelTimers, .play(.listeningAgain)]),
         Row(from: .paused(.interruption), event: .glassesOff, next: .paused([.interruption, .glassesOff]),
-            actions: [.muteListening, glassesTimer]),
+            actions: [glassesTimer]),
         Row(from: .paused(.interruption), event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .paused(.interruption), event: .timeout(.longInterruption), next: .paused(.interruption),
             actions: [.postResumeNotification]),
 
         Row(from: .paused(.glassesOff), event: .stop, next: .off, actions: toOff),
+        Row(from: .paused(.glassesOff), event: .wake, next: .capturing,
+            actions: [.cancelTimers, .play(.capturing), glassesTimer]),
         Row(from: .paused(.glassesOff), event: .glassesOn, next: .armed,
-            actions: [.cancelTimers, .unmuteListening, .play(.armed)]),
+            actions: [.cancelTimers, .play(.armed)]),
         Row(from: .paused(.glassesOff), event: .interruptionBegan, next: .paused([.interruption, .glassesOff]),
             actions: [.pauseListening, longInterruption]),
         Row(from: .paused(.glassesOff), event: .microphoneRefused, next: .off, actions: refused),
@@ -180,7 +182,7 @@ struct PocketModeTests {
         Row(from: .paused([.interruption, .glassesOff]), event: .microphoneReturned, next: .paused(.glassesOff),
             actions: []),
         Row(from: .paused([.interruption, .glassesOff]), event: .glassesOn, next: .paused(.interruption),
-            actions: [.unmuteListening]),
+            actions: []),
         Row(from: .paused([.interruption, .glassesOff]), event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .paused([.interruption, .glassesOff]), event: .timeout(.longInterruption),
             next: .paused([.interruption, .glassesOff]), actions: [.postResumeNotification]),
@@ -359,13 +361,113 @@ extension PocketModeTests {
     func callThenGlassesOff() {
         var mode = Self.machine(.speaking, running: true)
         #expect(mode.handle(.interruptionBegan) == Self.pause)
-        #expect(mode.handle(.glassesOff) == [.muteListening, Self.glassesTimer])
-        // The microphone comes back for the glasses' sake, still muted.
+        #expect(mode.handle(.glassesOff) == [Self.glassesTimer])
+        // The microphone comes back, for the wake phrase only.
         #expect(mode.handle(.interruptionEnded) == [.resumeListening])
         #expect(mode.handle(.microphoneReturned).isEmpty)
         #expect(mode.state == .paused(.glassesOff))
-        #expect(mode.handle(.glassesOn) == [.cancelTimers, .unmuteListening, .play(.armed)])
+        #expect(mode.handle(.glassesOn) == [.cancelTimers, .play(.armed)])
         #expect(mode.state == .armed)
+    }
+
+    @Test("A refused photo is explained, the question isn't sent, and an earlier run is still known", arguments: [
+        true, false
+    ])
+    func photoRefused(hadRun: Bool) {
+        var mode = Self.machine(.thinking(unsent: nil))
+        #expect(mode.handle(.photoRefused(message: "Too hot.", hadRun: hadRun)) == [
+            .cancelTimers, .play(.error), .speak("Too hot.")
+        ])
+        #expect(mode.state == .armed)
+        #expect(mode.runInProgress == hadRun)
+        #expect(mode.handle(.photoRefused(message: "Late.", hadRun: false)).isEmpty)
+    }
+
+    // MARK: A worn state that is wrong (decision 126)
+
+    /// Woken while the glasses said they were off.
+    private static func overridden() -> PocketMode {
+        var mode = machine(.paused(.glassesOff))
+        _ = mode.handle(.wake)
+        return mode
+    }
+
+    @Test("The wake phrase wins over \"not worn\": the request is taken, and the next one needs no glasses either")
+    func wakeWhileOff() {
+        var mode = Self.overridden()
+        #expect(mode.state == .capturing)
+        #expect(mode.handle(.glassesOff).isEmpty, "the same wrong state, said again")
+        #expect(Self.send(&mode, Self.question) == .send(request: Self.question, interruptRun: false))
+        _ = mode.handle(.firstSentence)
+        _ = mode.handle(.replyEnded)
+        #expect(mode.state == .followUp)
+        #expect(mode.handle(.timeout(.followUp)) == [Self.glassesTimer], "ten minutes from the last turn")
+        #expect(mode.handle(.wake) == [.play(.capturing)])
+    }
+
+    @Test("Glasses left off with a stuck sensor still stop Pocket mode, ten minutes after the last turn")
+    func stuckSensorStops() {
+        var mode = Self.overridden()
+        _ = mode.handle(.speechEnded(request: Self.question))
+        _ = mode.handle(.replyEnded)
+        _ = mode.handle(.timeout(.followUp))
+        #expect(mode.state == .armed)
+        #expect(mode.handle(.timeout(.glassesOff)) == Self.forgotten)
+        #expect(mode.state == .off)
+    }
+
+    @Test("A wake with nothing after it isn't a turn: the ten minutes go on, and end once it is over")
+    func falseWakesDoNotPostponeTheStop() {
+        var mode = Self.overridden()
+        #expect(mode.handle(.speechEnded(request: "")).isEmpty, "still counting since the wake")
+        #expect(mode.handle(.wake) == [.play(.capturing)])
+        #expect(mode.handle(.timeout(.glassesOff)).isEmpty, "never into a request")
+        #expect(mode.handle(.speechEnded(request: "")) == Self.forgotten)
+        #expect(mode.state == .off)
+    }
+
+    @Test("A turn that began just before the ten minutes were over starts them again")
+    func turnAtTheLimit() {
+        var mode = Self.overridden()
+        _ = mode.handle(.timeout(.glassesOff))
+        _ = mode.handle(.speechEnded(request: Self.question))
+        #expect(mode.handle(.replyFailed(message: nil)).last == Self.glassesTimer)
+        #expect(mode.state == .armed)
+    }
+
+    @Test("A stop command is a turn too")
+    func stopCommandIsATurn() {
+        var mode = Self.overridden()
+        #expect(mode.handle(.speechEnded(request: "stop")) == [.abortRun, Self.glassesTimer])
+    }
+
+    @Test("Once the glasses say \"worn\", the count is off, and taking them off pauses again")
+    func sensorRecovers() {
+        var mode = Self.overridden()
+        _ = mode.handle(.speechEnded(request: Self.question))
+        _ = mode.handle(.replyEnded)
+        #expect(mode.handle(.glassesOn).isEmpty)
+        #expect(mode.handle(.timeout(.followUp)).isEmpty)
+        #expect(mode.handle(.timeout(.glassesOff)).isEmpty)
+        #expect(mode.state == .armed)
+        #expect(mode.handle(.glassesOff) == Self.takeOff)
+    }
+
+    @Test("A call during a wrong \"not worn\" pauses, and the count starts again after it")
+    func callWhileOverridden() {
+        var mode = Self.overridden()
+        #expect(mode.handle(.interruptionBegan) == Self.pause)
+        #expect(mode.handle(.wake).isEmpty, "a call pauses everything")
+        #expect(mode.handle(.microphoneReturned) == [.cancelTimers, .play(.listeningAgain), Self.glassesTimer])
+        #expect(mode.state == .armed)
+    }
+
+    @Test("Stopped and started again, nothing of the wrong state is left")
+    func stopForgetsTheOverride() {
+        var mode = Self.overridden()
+        _ = mode.handle(.stop)
+        #expect(mode.handle(.start) == [.startListening, .play(.armed)])
+        #expect(mode.handle(.timeout(.glassesOff)).isEmpty)
     }
 
     @Test("Nothing says it listens again before the microphone is back")

@@ -1,7 +1,8 @@
 // OpenVision OC - PocketModeController+Turns.swift
 // Pocket mode's requests and their replies (docs/fork/PLAN.md section 7): sends what you said through
 // GatewayService, speaks the reply's sentences as they come, stops the run when you interrupt, and
-// notes how long each stage took. Requests and finished replies go to History (decision 85).
+// notes how long each stage took. A request about what you see waits for a photo first. Requests and
+// finished replies go to History (decision 85).
 
 import Foundation
 import OVCore
@@ -34,11 +35,23 @@ extension PocketModeController {
     // MARK: Sending
 
     func send(_ request: String, interrupt: Bool) {
+        currentTurn = nil
+        replyText = ""
+        environment.history.addQuestion(request)
+        if PhotoIntent(list: settings.photoPhrases).matches(request) {
+            takePhoto(for: request, interrupt: interrupt)
+        } else {
+            send(request, interrupt: interrupt, photo: nil)
+        }
+    }
+
+    private func send(_ request: String, interrupt: Bool, photo: FittedPhoto?) {
         let gateway = environment.gateway
         // The tag tells the agent to answer for the ear. Everything the app shows or keeps is `request`.
         let turn = ChatTurn(
             sessionKey: gateway.sessionKey,
             message: SpokenRequest.tagged(request),
+            attachments: photo.map { [.jpeg($0.data, width: $0.width, height: $0.height)] },
             queueMode: interrupt ? .interrupt : nil
         )
         let id = turn.params.idempotencyKey
@@ -49,8 +62,6 @@ extension PocketModeController {
             turns.removeFirst(turns.count - Self.turnLimit)
         }
         currentTurn = id
-        replyText = ""
-        environment.history.addQuestion(request)
         Task {
             do throws(GatewayClientError) {
                 switch try await gateway.send(turn, from: .voice) {
@@ -69,6 +80,70 @@ extension PocketModeController {
                 currentTurn = nil
                 handle(.replyFailed(message: error.spokenMessage))
             }
+        }
+    }
+
+    // MARK: Photos
+
+    /// Says so first, takes the photo, and then sends the request with it (docs/fork/DECISIONS.md 127 to 129).
+    /// Without a photo the request isn't sent: an answer that hasn't seen anything would mislead.
+    private func takePhoto(for request: String, interrupt: Bool) {
+        let asked = now
+        environment.speaker.speak("Taking a photo.")
+        photoTask = Task {
+            do {
+                try await announcementHeard()
+                let photo = try await environment.camera.takePhoto()
+                let requestToJPEG = now - asked
+                let fitted = try await FittedPhoto.fit(photo.data, within: environment.gateway.photoLimits)
+                try Task.checkCancellation()
+                photoTask = nil
+                note(PhotoRecord(
+                    path: photo.path, isNewSession: photo.isNewSession, requestToJPEG: requestToJPEG,
+                    captureToJPEG: photo.captureToJPEG, receivedBytes: photo.data.count,
+                    width: fitted.width, height: fitted.height, sentBytes: fitted.data.count
+                ))
+                send(request, interrupt: interrupt, photo: fitted)
+                if settings.savesPhotos { await save(photo.data) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                photoTask = nil
+                let problem = GlassesProblem.from(error)
+                OCLog.info(.voice, "No photo (\(problem.kind, privacy: .public)): the request isn't sent")
+                handle(.photoRefused(message: problem.message, hadRun: interrupt))
+            }
+        }
+    }
+
+    /// The camera's light must not come on before you have heard why. A voice that doesn't end gets 4 s.
+    private func announcementHeard() async throws {
+        let limit = now + .seconds(4)
+        while !environment.speaker.isIdle, now < limit {
+            try await environment.clock.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+    }
+
+    /// You stopped it, or asked something else.
+    func cancelPhoto() {
+        guard let photoTask else { return }
+        self.photoTask = nil
+        photoTask.cancel()
+        environment.speaker.stop()
+        OCLog.info(.voice, "The photo was cancelled")
+    }
+
+    private func note(_ photo: PhotoRecord) {
+        photos = photos.suffix(9) + [photo]
+        OCLog.info(.voice, "Photo: \(photo.summary, privacy: .public)")
+    }
+
+    private func save(_ photo: Data) async {
+        do {
+            try await environment.camera.save(photo)
+        } catch {
+            OCLog.error(.voice, "The photo wasn't saved: \(error: error)")
+            problem = error is PhotoLibrary.NotAllowed ? error.localizedDescription : "The photo wasn't saved."
         }
     }
 

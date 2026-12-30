@@ -173,7 +173,7 @@ final class DeviceSpeechSessionTests: XCTestCase {
         XCTAssertEqual(ends, 0)
     }
 
-    /// With the glasses off the microphone is muted, for up to ten minutes.
+    /// During a call the microphone gives nothing.
     func testWithoutSoundItWaitsInsteadOfGivingUp() async throws {
         for _ in 0..<20 {
             tasks.all.last?.onResult(.init(hasFailed: true))

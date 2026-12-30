@@ -14,6 +14,8 @@
 ///   occurrence already seen in the utterance never wakes again, even when a revision drops the
 ///   phrase and brings it back. `isFinal` ends the utterance.
 /// - After a wake, the phrase is ignored for `cooldown`, so a repeated word doesn't wake twice.
+/// - The phrase is never part of a request. Said again while the request is being captured, it is left
+///   out, and the words before it stay (docs/fork/DECISIONS.md 125).
 public struct WakePhraseMatcher: Sendable {
     public static let defaultPhrase = "hey jarvis"
     public static let cooldown = Duration.seconds(2)
@@ -21,7 +23,8 @@ public struct WakePhraseMatcher: Sendable {
     static let missWordLength = 4
 
     public enum Update: Sendable, Equatable {
-        /// The phrase was heard. `request` is what followed it in the same utterance so far.
+        /// The phrase was heard. `request` is what followed it in the same utterance so far; while a
+        /// request is being captured, what followed the phrase that began it.
         case wake(request: String)
         /// After a wake, the same utterance grew or was revised: the request is now this.
         case request(String)
@@ -57,12 +60,15 @@ public struct WakePhraseMatcher: Sendable {
     ///
     /// `ignoresWake`: the app itself is saying the phrase, so new occurrences are taken as heard, without
     /// a wake, a hit or a cooldown.
+    ///
+    /// `isCapturing`: a request is being captured, so the phrase said again doesn't start another.
     public mutating func update(
-        _ transcript: String, isFinal: Bool, at time: Duration, ignoresWake: Bool = false
+        _ transcript: String, isFinal: Bool, at time: Duration, ignoresWake: Bool = false, isCapturing: Bool = false
     ) -> Update? {
         let words = Self.words(in: transcript)
         let occurrences = occurrences(in: words)
         var update: Update?
+        var hasWoken = false
         if ignoresWake {
             seenOccurrences = max(seenOccurrences, occurrences.count)
         } else if occurrences.count > seenOccurrences {
@@ -72,24 +78,27 @@ public struct WakePhraseMatcher: Sendable {
                 }
                 lastWake = time
                 hits += 1
-                wake = (index, occurrences[index].upperBound)
-                let request = Self.request(in: transcript, words: words, after: occurrences[index].upperBound)
-                lastRequest = request
-                update = .wake(request: request)
+                if !isCapturing {
+                    wake = (index, occurrences[index].upperBound)
+                }
+                hasWoken = true
             }
-            seenOccurrences = occurrences.count
         }
-        if update == nil, let current = wake {
-            let wordEnd = current.occurrence < occurrences.count
-                ? occurrences[current.occurrence].upperBound
-                : current.wordEnd
+        if let current = wake {
+            let wordEnd = wordEnd(of: current, in: occurrences)
             wake = (current.occurrence, wordEnd)
-            let request = Self.request(in: transcript, words: words, after: wordEnd)
-            if request != lastRequest {
-                lastRequest = request
+            let request = Self.request(in: transcript, words: words, after: wordEnd, without: occurrences)
+            if hasWoken {
+                update = .wake(request: request)
+            } else if request != lastRequest {
                 update = .request(request)
             }
+            lastRequest = request
+        } else if hasWoken {
+            // The request began without the phrase: only the caller knows where.
+            update = .wake(request: "")
         }
+        seenOccurrences = max(seenOccurrences, occurrences.count)
         if isFinal {
             let heardWord = words.contains { word in
                 word.normalized.count >= Self.missWordLength && phraseWords.contains(word.normalized)
@@ -109,11 +118,12 @@ public struct WakePhraseMatcher: Sendable {
         !occurrences(in: Self.words(in: text)).isEmpty
     }
 
-    /// `text` without the phrase, when it starts with it.
-    public func withoutLeadingPhrase(_ text: String) -> String {
+    /// `text` without the phrase, wherever it is.
+    public func withoutPhrase(_ text: String) -> String {
         let words = Self.words(in: text)
-        guard let first = occurrences(in: words).first, first.lowerBound == 0 else { return text }
-        return Self.request(in: text, words: words, after: first.upperBound)
+        let occurrences = occurrences(in: words)
+        guard !occurrences.isEmpty else { return text }
+        return Self.request(in: text, words: words, after: 0, without: occurrences)
     }
 
     // MARK: Words
@@ -185,10 +195,29 @@ public struct WakePhraseMatcher: Sendable {
         return result
     }
 
-    /// The original text after word `wordEnd - 1`, without the punctuation and spaces between.
-    private static func request(in transcript: String, words: [Word], after wordEnd: Int) -> String {
-        guard wordEnd > 0, wordEnd <= words.count else { return "" }
-        return String(transcript[words[wordEnd - 1].range.upperBound...]).trimmingSeparators()
+    /// The word index just after the phrase that began the request. A revision can take a phrase back, and
+    /// the ones after it then move up: the phrase is the one in its old place, or none.
+    private func wordEnd(of wake: (occurrence: Int, wordEnd: Int), in occurrences: [Range<Int>]) -> Int {
+        if occurrences.count >= seenOccurrences, wake.occurrence < occurrences.count {
+            return occurrences[wake.occurrence].upperBound
+        }
+        return occurrences.map(\.upperBound).first { abs($0 - wake.wordEnd) <= phraseWords.count } ?? wake.wordEnd
+    }
+
+    /// The original text from word `start` on, without the phrases in it and the punctuation and spaces
+    /// after each.
+    private static func request(
+        in transcript: String, words: [Word], after start: Int, without phrases: [Range<Int>]
+    ) -> String {
+        guard start <= words.count else { return "" }
+        var parts: [String] = []
+        var from = start == 0 ? transcript.startIndex : words[start - 1].range.upperBound
+        for phrase in phrases where phrase.lowerBound >= start {
+            parts.append(String(transcript[from..<words[phrase.lowerBound].range.lowerBound]).trimmingSeparators())
+            from = words[phrase.upperBound - 1].range.upperBound
+        }
+        parts.append(String(transcript[from...]).trimmingSeparators())
+        return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 

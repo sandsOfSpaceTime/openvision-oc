@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 class MockGlassesUITestCase: OpenVisionUITestCase {
     private let portFile = NSTemporaryDirectory() + "mwdat_test_server_port_\(UUID().uuidString).txt"
-    private var client: MockDeviceTestClient?
+    private(set) var client: MockDeviceTestClient?
     private var glasses: MockDeviceTestGlasses?
 
     /// More launch arguments.

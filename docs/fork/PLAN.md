@@ -1,6 +1,6 @@
 # OpenVision for OpenClaw — Architecture & Build Plan
 
-As of 28 December 2026. This file is the Markdown copy of the plan doc, for Claude Code. The two diagrams are given below as Mermaid and as a table.
+As of 29 December 2026. This file is the Markdown copy of the plan doc, for Claude Code. The two diagrams are given below as Mermaid and as a table.
 
 ## 1. Purpose, scope and goals
 
@@ -165,7 +165,7 @@ Claude Code writes the code on your ThinkPad, GitHub's macOS runners compile, te
 
 - Cache Swift packages and DerivedData by the hash of `project.yml` and `Package.resolved`. The MLX, Kokoro and Meta toolkit checkouts are the slow part of a cold build.
 - Install Apple's Metal toolchain on the runner if it is missing (`xcodebuild -downloadComponent MetalToolchain`): the on-device model code compiles Metal shaders.
-- Pull requests build and test only; TestFlight uploads run on `main` or by hand. Set the build number from the run number and attempt (57.2) so every upload is unique.
+- Pull requests build and test only; TestFlight uploads run on `main` or by hand, also from a branch, so a pull request can be tested on the phone before it is merged (decision 124). Set the build number from the run number and attempt (57.2) so every upload is unique.
 - GitHub's macOS arm64 runners are often short of capacity, so a macOS job can queue for a long time or be cancelled. The macOS job runs only when a change can affect the app (`.github/scripts/needs_macos.sh` decides), and everything that can run on Linux does: the `OVCore` tests and the gateway contract test.
 
 **Debugging without Xcode**
@@ -358,7 +358,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 - Make the glasses the preferred input whenever they are connected, and show the active input on screen.
 - All engine and session work runs on one queue, off the main thread, and audio notifications are observed without making the poster wait: an engine waits for its observers, so an observer on the main queue can deadlock the app (decision 106).
 - A route notification alone never restarts the engine, because starting voice processing sets some off. Once the route has settled (0.3 s without a notification, 3 s at most), restart only if the input or output device changed or the engine stopped. After 3 quick restarts on a route, run without voice processing, and try it again at 5, 20 and 60 s while nobody is speaking (decision 107). Starting voice processing on the glasses can move the route off them for a moment: give it 2 s to come back and start the same engine again, without counting that as a failure. Wait a little longer each time for a microphone that isn't ready (decision 120).
-- Pause listening when the glasses are taken off (the toolkit's worn state) and resume when they are back on, if the glasses are the microphone. The microphone stays open meanwhile and what it hears is dropped; after 10 minutes Pocket mode stops (decision 111).
+- Pause listening when the glasses have been off for 2 s (the toolkit's worn state) and resume when they are back on, if the glasses are the microphone. The microphone stays open meanwhile, but only the wake phrase counts: it means that the worn state is wrong, and the request is taken. Everything else is dropped, and after 10 minutes, or 10 minutes after the last turn if the wake phrase woke it, Pocket mode stops (decisions 111 and 126).
 
 **Speech recognition**
 
@@ -372,7 +372,7 @@ Everything before the wake word stays on the phone: the glasses' microphone feed
 
 - Default "Hey Jarvis", changeable in settings. Two words with clear consonants trigger more reliably than one short word.
 - Match on normalised words (lowercase, no punctuation, "open claw" equals "openclaw"). Words said right after the phrase in the same breath become the start of the request.
-- After a trigger, ignore the phrase for 2 seconds so a repeated word doesn't trigger twice.
+- After a trigger, ignore the phrase for 2 seconds so a repeated word doesn't trigger twice. Said again during a request, only the phrase is left out: the words before it stay (decision 125).
 - Count every trigger in Diagnostics. If false triggers exceed one an hour, evaluate a dedicated keyword spotter (experiment in section 14).
 
 **End of turn and barge-in**
@@ -422,6 +422,7 @@ Session 1.3 upgraded the Meta toolkit from 0.9.0 to 1.1.1 (decision 69), pinned 
 
 **Photos**
 
+- As built: decisions 127 to 130. The order of attempts is OVCore's `PhotoAttempt`.
 - Primary: the toolkit's standalone photo capture (`Camera.photo`, experimental in 1.0), which needs no running video stream. Fallback: upstream's path, a short stream and a live frame (`freshLiveFrame()`), because upstream found the one-shot `capturePhoto` unreliable on these glasses with 0.9.0. Session 1.3's D25 note in `DEVICE-TESTS.md` records whether `capturePhoto` works on 1.1.1.
 - Camera link: Bluetooth Classic (decision 72). Wi-Fi gives the camera more bandwidth, but the phone then joins a network the glasses host, and a third-party guide reports about 10 s more before the first frame and the phone's internet moving to mobile data while it's joined, which the Tailscale connection would feel. A build carries one link or the other. Session 4.1 measures a photo over Bluetooth and changes the link only if Bluetooth falls short.
 - A photo is taken only when you ask. Upstream's photo-intent phrases ("what am I looking at", "read this", "look at this") are extended with your own, and a spoken "taking a photo" plays first, so the camera LED is never a surprise.
@@ -551,7 +552,9 @@ OpenVision/OC/                    all new app code for the fork
     SentenceSpeaker.swift         TTS queue
     PocketVoiceView.swift         the Voice tab, with its settings screen
   Glasses/
-    PhotoCapture.swift            standalone photo, stream fallback
+    PhotoCapture.swift            the camera's session: resume, start, pause, end
+    PhotoRun.swift                one photo: standalone, stream fallback
+    PocketCamera.swift            resizing, and saving when it's turned on
     GlassesStateMonitor.swift     battery, worn, thermal
   Diagnostics/                    redacted rolling log, export, counters
   Security/SecretStore.swift      the only code that touches the Keychain
@@ -666,7 +669,7 @@ Each TestFlight round trip costs 20 to 40 minutes, so most bugs must be caught b
 | No `print(` and no force unwraps in `OpenVision/OC` and `OVCore` (SwiftLint, scoped to those folders) | `ci.yml` | Merge |
 | `Config.swift` holds no default URL, token or key | `testflight.yml` | Upload |
 
-Signing secrets live in a GitHub environment named `testflight` that only `main` can use, so no other branch or workflow can read them (section 10). Environments are free on public repositories; a private repository on GitHub's free plan can't create them.
+Signing secrets live in a GitHub environment named `testflight` that only `main` and the branches `s*` and `fix-*` can use, so no other branch can read them (section 10). A build from a branch runs that branch's own workflow with the secrets, so read its changes to workflows and packages first (decision 124). Environments are free on public repositories; a private repository on GitHub's free plan can't create them.
 
 **Layer 5: the device checklist**
 
@@ -697,7 +700,7 @@ Keep this table in `docs/fork/DEVICE-TESTS.md`. Record the build number, date an
 
 ## 13. Build plan
 
-Thirteen Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone. Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phases 1 and 2 and session 3.2 are done, and session 3.3 is under way.
+Thirteen Claude Code sessions in five phases, plus one optional session, after a phase of prerequisites you do yourself. Each session is one branch and one pull request and ends with green CI. From session 1.2 on, merging uploads a TestFlight build that you test on the phone; from session 4.1 on, a build from the branch comes first, and you merge once its device tests pass (decision 124). Don't start a phase until the previous gate passes, with one exception: while Apple Developer enrollment was pending, the sessions that need no Mac ran first (2.1, 2.2 and 3.1). Phases 1 and 2 and session 3.3 are done. Gate 3 waits only on D9, and session 4.1 is under way.
 
 | Phase | Sessions | Gate (must pass before the next phase) |
 | --- | --- | --- |
@@ -1213,7 +1216,7 @@ build can pass.
 
 - Goal: hands-free with the phone locked in a pocket, recovering from calls, Siri and "Hey Meta", with a tap to resume when iOS won't give the microphone back.
 - Done when (gate 3): D5 to D11, D14 and D15 pass, and section 1's targets for latency, 30 minutes in a pocket and false wakes are met.
-- Status: under way. Its audio fixes, PR #15 (fix-audio-restarts), merged on 24 December 2026. Build 2.14.0 (7.3), from commit `edc7d94`, passed D3 and D36 that day: no freezes, and voice processing came back after every route change. D35 failed: "Hey Jarvis" woke Pocket mode only once per start, on the phone's microphone and with the glasses, while the older recognizer stood in for the new ones. D30 and D34 failed: typed answers came back as plain as spoken ones. fix-voice-turns, PR #17, fixed those and merged on 28 December. Its build 2.14.0 (8.5), from commit `fe26b19`, passed D3, D30, D33, D34 and D35 that day: "Hey Jarvis" woke it every time. D32 failed: Dictation worked, but the older recognizer closed the app as soon as it heard the wake phrase. D36 failed on its last check: no freeze, but voice processing stayed off after the glasses came back. "Stop" was once sent as only its full stop, and an interruption lost its first words. PR #16 (s3.3-pocket) now contains fix-voice-turns and fixes these (decisions 118 to 121); its build has yet to pass gate 3.
+- Status: done. Gate 3 waits only on D9, to be run on session 4.1's build. Its audio fixes, PR #15 (fix-audio-restarts), merged on 24 December 2026. Build 2.14.0 (7.3), from commit `edc7d94`, passed D3 and D36 that day: no freezes, and voice processing came back after every route change. D35 failed: "Hey Jarvis" woke Pocket mode only once per start, on the phone's microphone and with the glasses, while the older recognizer stood in for the new ones. D30 and D34 failed: typed answers came back as plain as spoken ones. fix-voice-turns, PR #17, fixed those and merged on 25 December. Its build 2.14.0 (8.5), from commit `fe26b19`, passed D3, D30, D33, D34 and D35 on 28 December: "Hey Jarvis" woke it every time. D32 failed: Dictation worked, but the older recognizer closed the app as soon as it heard the wake phrase. D36 failed on its last check: no freeze, but voice processing stayed off after the glasses came back. "Stop" was once sent as only its full stop, and an interruption lost its first words. PR #16 (s3.3-pocket) fixed these (decisions 118 to 121) and merged on 29 December. Its build 2.14.0 (9.1), from commit `4e53b09`, passed D6, D8, D15, D32, D35, D38, D40 and D41 that day, D14 for a phone call, and D36 except the double tap. D39 failed because the glasses said "not worn" while they were worn; session 4.1's branch fixes that, and a wake phrase that threw away the request before it (decisions 125 and 126). The rest is under "Known issues" in `DEVICE-TESTS.md`.
 
 ```
 Read CLAUDE.md and docs/fork/PLAN.md sections 7, 8 ("Device state you'll
@@ -1323,10 +1326,11 @@ Read CLAUDE.md, docs/fork/PLAN.md sections 6 ("Sending a turn"), 8 and 12
 6. Extend OpenVisionUITests with mock-device tests for both capture paths
    and the refusals.
 
-Push, watch CI until green and open a PR. After I merge, watch the
-TestFlight run until "UPLOAD SUCCEEDED"; if signing fails or App Store
-Connect refuses the build, show me the error and stop. Then list only the
-device tests this build can pass.
+Push, watch CI until green and open a PR. Then start the TestFlight
+workflow on the branch and watch it until "UPLOAD SUCCEEDED"; if signing
+fails or App Store Connect refuses the build, show me the error and stop.
+Then list only the device tests this build can pass. I merge once they
+pass.
 ```
 
 **Session 4.2 · Dashboard by voice and briefings**

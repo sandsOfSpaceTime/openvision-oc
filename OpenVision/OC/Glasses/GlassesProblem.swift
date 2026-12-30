@@ -2,7 +2,7 @@
 // Every toolkit error the app can meet, as one short message on screen and a kind for Diagnostics
 // (docs/fork/PLAN.md section 8, toolkit 1.1). Kinds are case names only: StreamError's
 // deviceNotFound and deviceNotConnected carry the device id, which never reaches a kind or a
-// message. Spoken versions of these come with the photo work in session 4.1 (decision 77).
+// message. Pocket mode speaks a photo's whole message (decision 129).
 
 import Foundation
 import MWDATCamera
@@ -27,7 +27,12 @@ enum GlassesProblem: Error, Equatable {
     case peakPower
     case hingesClosed
     case cameraPermissionDenied
+    /// It has to be asked for in Meta AI, which opens only with the phone in use.
+    case cameraPermissionNeedsPhone
     case photoFailed
+    case photoTooBig
+    /// Heat, battery or power: a standalone photo doesn't say which.
+    case healthCritical
     case notConnected
     case sessionTimedOut
     case other(kind: String)
@@ -41,6 +46,7 @@ enum GlassesProblem: Error, Equatable {
         case let error as RegistrationError: return GlassesProblem(error, developerMode: developerMode)
         case let error as DeviceSessionError: return GlassesProblem(error)
         case let error as StreamError: return GlassesProblem(error)
+        case let error as PhotoError: return GlassesProblem(error, thermal: nil, battery: nil)
         case let error as RegistrationRequestError: return GlassesProblem(error)
         case let error as PermissionError: return GlassesProblem(error)
         case let error as NavigationError: return GlassesProblem(error)
@@ -102,6 +108,26 @@ enum GlassesProblem: Error, Equatable {
         }
     }
 
+    /// `thermal` and `battery` are the glasses' readings, which tell why their health is critical.
+    init(_ error: PhotoError, thermal: ThermalLevel?, battery: Int?) {
+        switch error {
+        case .permissionDenied: self = .cameraPermissionDenied
+        case .deviceDisconnected: self = .notConnected
+        case .deviceHealthCritical:
+            switch thermal {
+            case .severe, .critical, .emergency, .shutdown: self = .tooHot
+            default: self = (battery ?? 100) <= 10 ? .batteryLow : .healthCritical
+            }
+        case .captureFailure(let underlying), .sessionSetupFailed(let underlying):
+            let cause = underlying.map { GlassesProblem.from($0) }
+            self = cause?.refusesPhotos == true ? cause ?? .photoFailed : .photoFailed
+        case .notReady: self = .other(kind: "photoNotReady")
+        case .busy: self = .other(kind: "photoBusy")
+        case .serviceUnavailable: self = .other(kind: "photoServiceUnavailable")
+        @unknown default: self = .other(kind: "photoError")
+        }
+    }
+
     init(_ error: RegistrationRequestError) {
         switch error {
         case .invalidRequest, .alreadyHandled: self = .registrationRequestInvalid
@@ -155,6 +181,14 @@ enum GlassesProblem: Error, Equatable {
     /// Stops session attempts until the app is relaunched.
     var isTerminal: Bool { self == .sdkTooOld }
 
+    /// The glasses won't take a photo in any way, so trying another is no use.
+    var refusesPhotos: Bool {
+        switch self {
+        case .photoFailed, .photoTooBig, .sessionTimedOut, .other: return false
+        default: return true
+        }
+    }
+
     /// A kind with no message of its own.
     var isOther: Bool {
         if case .other = self { return true }
@@ -179,7 +213,10 @@ enum GlassesProblem: Error, Equatable {
         case .peakPower: return "peakPower"
         case .hingesClosed: return "hingesClosed"
         case .cameraPermissionDenied: return "cameraPermissionDenied"
+        case .cameraPermissionNeedsPhone: return "cameraPermissionNeedsPhone"
         case .photoFailed: return "photoFailed"
+        case .photoTooBig: return "photoTooBig"
+        case .healthCritical: return "healthCritical"
         case .notConnected: return "notConnected"
         case .sessionTimedOut: return "sessionTimedOut"
         case .other(let kind): return kind
@@ -223,8 +260,15 @@ enum GlassesProblem: Error, Equatable {
             return "Your glasses are folded. Unfold them and try again."
         case .cameraPermissionDenied:
             return "Camera access is off. Allow it for OpenVision OC in the Meta AI app."
+        case .cameraPermissionNeedsPhone:
+            return "The glasses' camera needs your permission. Open OpenVision OC on your phone, then ask again."
         case .photoFailed:
             return "Couldn't take a photo. Try again."
+        case .photoTooBig:
+            return "The photo is too big to send."
+        case .healthCritical:
+            return "Your glasses are too hot, low on battery or at their power limit. Give them a rest, then try "
+                + "again."
         case .notConnected:
             return "No glasses connected. Turn them on and check Bluetooth."
         case .sessionTimedOut:

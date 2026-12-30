@@ -19,6 +19,12 @@ final class PocketInterruptionTests: XCTestCase {
         rig.glasses.send(GlassesReading(isWorn: isWorn, battery: battery))
     }
 
+    /// Long enough off to count.
+    private func takeOff() async {
+        wear(false)
+        await rig.pass(.milliseconds(2_100))
+    }
+
     // MARK: Locked in a pocket
 
     func testTheAppMayPlayAndRecordInTheBackground() {
@@ -125,7 +131,7 @@ final class PocketInterruptionTests: XCTestCase {
         wear(true)
         _ = try await rig.armed()
         XCTAssertTrue(rig.recognizer.isQuiet())
-        wear(false)
+        await takeOff()
         XCTAssertFalse(rig.recognizer.isQuiet(), "glasses off")
         wear(true)
         XCTAssertTrue(rig.recognizer.isQuiet())
@@ -139,23 +145,85 @@ final class PocketInterruptionTests: XCTestCase {
         wear(true)
         _ = try await rig.armed()
         wear(false)
+        await rig.pass(.milliseconds(1_900))
+        XCTAssertEqual(pocketMode.state, .armed, "not yet 2 s")
+        await rig.pass(.milliseconds(200))
         XCTAssertEqual(pocketMode.state, .paused(.glassesOff))
         XCTAssertTrue(rig.audio.isRunning, "an app without sound would be suspended")
-        XCTAssertTrue(rig.audio.isMuted)
         XCTAssertEqual(rig.audio.played.last, .stopped)
         wear(nil)
         XCTAssertEqual(pocketMode.state, .paused(.glassesOff))
         wear(true)
         XCTAssertEqual(pocketMode.state, .armed)
-        XCTAssertFalse(rig.audio.isMuted)
         XCTAssertEqual(rig.audio.played.last, .armed)
+    }
+
+    /// Build 9.1, 13:27:27: they said "not worn" for 1.7 s.
+    func testAShortNotWornIsIgnored() async throws {
+        wear(true)
+        _ = try await rig.armed()
+        wear(false)
+        await rig.pass(.milliseconds(1_700))
+        wear(true)
+        await rig.pass(.seconds(2))
+        XCTAssertEqual(pocketMode.state, .armed)
+        XCTAssertEqual(rig.audio.played, [.armed])
+    }
+
+    /// Glasses can come off just before a call, and the pause for the call must not forget it.
+    func testGlassesThatComeOffAsACallBeginsStillCount() async throws {
+        wear(true)
+        _ = try await rig.armed()
+        wear(false)
+        await rig.pass(.seconds(1))
+        rig.audio.events.interruptionBegan()
+        await rig.pass(.milliseconds(1_200))
+        XCTAssertEqual(pocketMode.state, .paused([.interruption, .glassesOff]))
+    }
+
+    /// Build 9.1, 13:27:55 to 13:30:38: they said "not worn" on your face.
+    func testTheWakePhraseWinsOverNotWorn() async throws {
+        wear(true)
+        let socket = try await rig.armed()
+        await takeOff()
+        await rig.say("What a nice day this is")
+        XCTAssertEqual(pocketMode.state, .paused(.glassesOff))
+        XCTAssertEqual(pocketMode.heardText, "")
+        await rig.pass(.seconds(3))
+        await rig.say("Hey Jarvis, what time is it?")
+        await rig.pass(.seconds(1))
+        let request = try await socket.nextRequest()
+        XCTAssertEqual(request.params["message"]?.string, "[voice] what time is it?")
+        XCTAssertEqual(rig.questions, ["what time is it?"])
+        XCTAssertEqual(pocketMode.wakes, 1)
+        // The glasses go on saying it, with a new battery level.
+        wear(false, battery: 70)
+        await rig.pass(.seconds(3))
+        XCTAssertNotEqual(pocketMode.state, .paused(.glassesOff))
+    }
+
+    func testGlassesLeftOffStillStopAfterTheWakePhrase() async throws {
+        wear(true)
+        _ = try await rig.armed()
+        await takeOff()
+        await rig.say("Hey Jarvis")
+        await rig.pass(.seconds(7))
+        XCTAssertEqual(pocketMode.state, .armed, "nothing was said after it")
+        for _ in 0..<61 where pocketMode.state != .off {
+            await rig.settle()
+            rig.gateway.clock.advance(by: .seconds(10))
+            await rig.settle()
+        }
+        XCTAssertEqual(pocketMode.state, .off)
+        XCTAssertEqual(pocketMode.lastStop, "the glasses stayed off")
+        XCTAssertEqual(rig.notifications, 1)
     }
 
     func testOnThePhonesMicrophoneTheGlassesDoNotMatter() async throws {
         wear(true)
         _ = try await rig.armed()
         rig.audio.usesGlasses = false
-        wear(false)
+        await takeOff()
         XCTAssertEqual(pocketMode.state, .armed)
     }
 
@@ -163,7 +231,7 @@ final class PocketInterruptionTests: XCTestCase {
         wear(true)
         _ = try await rig.armed()
         wear(false)
-        for _ in 0..<61 where pocketMode.state != .off {
+        for _ in 0..<63 where pocketMode.state != .off {
             await rig.settle()
             rig.gateway.clock.advance(by: .seconds(10))
             await rig.settle()

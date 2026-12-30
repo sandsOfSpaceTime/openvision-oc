@@ -111,18 +111,31 @@ Do this only if the cloud-signed run fails and you decide to switch (PLAN.md sec
 ## The environment and its secrets
 
 Run these in your own Git Bash, in the signing folder. They print no secret, and none of them
-reaches this repo or a chat. First the environment, which only `main` can use:
+reaches this repo or a chat. First the environment, which only `main`
+and the branches `s*` and `fix-*` can use:
 
 ```bash
 R=sandsOfSpaceTime/openvision-oc
 gh api -X PUT "repos/$R/environments/testflight" --input - <<'EOF'
 {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 EOF
-gh api -X POST "repos/$R/environments/testflight/deployment-branch-policies" -f name=main -f type=branch
+for name in main "s*" "fix-*"; do
+  gh api -X POST "repos/$R/environments/testflight/deployment-branch-policies" -f name="$name" -f type=branch
+done
 gh api "repos/$R/environments/testflight/deployment-branch-policies" --jq '.branch_policies[].name'
 ```
 
-The last command should print only `main`.
+The last command should print `main`, `s*` and `fix-*`, and nothing else.
+
+### Before you build a branch
+
+`gh workflow run testflight.yml --ref <branch>` puts a pull request on the phone before it is merged
+(decision 124). It runs **that branch's own** `testflight.yml`, scripts and packages, with the signing
+secrets. So start it only after you have read what the pull request changes in:
+
+- `.github/`: workflows, actions and scripts
+- `project.yml`, `Package.resolved` and `Packages/OVCore/Package*`: packages and build scripts
+- `Vendor/`: the vendored packages
 
 Then the secrets. Put the Issuer ID and the Team ID into `issuer-id.txt` and `team-id.txt` with a
 text editor first; the key id comes from the `.p8` file's name.

@@ -107,4 +107,5 @@ enum DiagnosticsCounter: String {
     case wakes = "Pocket mode: wake phrase heard"
     case bargeIns = "Pocket mode: replies interrupted"
     case listeningStops = "Pocket mode: listening stopped"
+    case wrongWornStates = "Pocket mode: woken while the glasses said \"not worn\""
 }

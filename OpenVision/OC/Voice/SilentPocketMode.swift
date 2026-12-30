@@ -6,6 +6,7 @@
 #if DEBUG
 import AVFoundation
 import OVCore
+import SwiftUI
 
 extension PocketEnvironment {
     static let silentArgument = "--silent-pocket-mode"
@@ -27,6 +28,7 @@ extension PocketEnvironment {
             settings: { PocketVoiceSettings() },
             permissionProblem: { nil },
             history: GatewayChat.History(addQuestion: { _ in }, addReply: { _ in }),
+            camera: PhotoCapture.shared,
             surroundings: surroundings,
             isPaired: { true }
         )
@@ -58,7 +60,6 @@ private final class SilentAudio: PocketAudio {
     var isVoiceProcessingOn: Bool { true }
     var inputName: String { "Mock glasses" }
     var usesGlasses: Bool { true }
-    var isMuted = false
     var detectsSpeech: Bool { true }
     var events = PocketAudioEvents()
 
@@ -83,5 +84,36 @@ private final class SilentSpeaker: PocketSpeaker {
     func speak(_ sentence: String) {}
     func stop() {}
     func restart() {}
+}
+
+/// Takes a photo with the mock glasses, as Pocket mode does, and shows how it went. What Pocket mode then says
+/// and sends is tested in OpenVisionTests.
+struct MockPhotoButton: View {
+    @State private var result = "none"
+    @State private var isTaking = false
+
+    static var isShown: Bool { ProcessInfo.processInfo.arguments.contains(PocketEnvironment.silentArgument) }
+
+    var body: some View {
+        VStack {
+            Button("Mock photo") {
+                isTaking = true
+                Task {
+                    do {
+                        let photo = try await PhotoCapture.shared.takePhoto()
+                        let fitted = try await FittedPhoto.fit(photo.data, within: .unknown)
+                        let session = photo.isNewSession ? "new" : "resumed"
+                        result = "\(photo.path.rawValue), \(session), \(fitted.width) x \(fitted.height)"
+                    } catch {
+                        result = error.localizedDescription
+                    }
+                    isTaking = false
+                }
+            }
+            .accessibilityIdentifier("mock.photo")
+            Text(isTaking ? "taking" : result)
+                .accessibilityIdentifier("mock.photoResult")
+        }
+    }
 }
 #endif
