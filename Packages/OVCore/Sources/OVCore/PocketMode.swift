@@ -87,6 +87,8 @@ public struct PocketMode: Sendable, Equatable {
         case stopped
         /// Spoken: "listening again", after an interruption or a lost microphone.
         case listeningAgain
+        /// A message that you didn't ask for follows.
+        case briefing
     }
 
     public enum Event: Sendable, Equatable {
@@ -112,6 +114,10 @@ public struct PocketMode: Sendable, Equatable {
         /// The request needed a photo and there is none, so it wasn't sent. `hadRun` is what the send said:
         /// an earlier run was still going.
         case photoRefused(message: String, hadRun: Bool)
+        /// A message that you didn't ask for can be spoken now.
+        case briefing
+        /// All of it was heard.
+        case briefingEnded
         /// Speech of more than about 600 ms while a reply plays.
         case bargeIn
         case interruptionBegan
@@ -162,6 +168,9 @@ public struct PocketMode: Sendable, Equatable {
     public private(set) var isConnected: Bool
     /// A request was sent and its run hasn't ended, even if the app stopped waiting for it.
     public private(set) var runInProgress: Bool
+    /// What is spoken, or what you answer, is a message that you didn't ask for. Then stopping or
+    /// interrupting ends only the sound: no run is yours to abort (docs/fork/DECISIONS.md 136).
+    public private(set) var isBriefing = false
     /// Set while the glasses say "not worn" and the wake phrase has said otherwise.
     private var wrongWornState: WrongWornState?
 
@@ -191,6 +200,10 @@ public struct PocketMode: Sendable, Equatable {
     public mutating func handle(_ event: Event) -> [Action] {
         let old = state
         let actions = apply(event)
+        switch state {
+        case .speaking, .followUp, .capturing: break
+        case .off, .armed, .thinking, .paused: isBriefing = false
+        }
         return actions + limitWrongWornState(from: old, event, actions)
     }
 
@@ -202,6 +215,8 @@ public struct PocketMode: Sendable, Equatable {
             listening(event)
         case .firstSentence, .replyEnded, .replyFailed, .photoRefused, .timeout:
             reply(event)
+        case .briefing, .briefingEnded:
+            briefing(event)
         case .interruptionBegan, .interruptionEnded, .microphoneReturned, .glassesOff, .glassesOn:
             pausing(event)
         case .connectionLost, .connectionRestored:
@@ -258,8 +273,26 @@ extension PocketMode {
         case (.stopCommand, _):
             return stopCommand()
         case (.bargeIn, .speaking):
-            runInProgress = false
-            return move(to: .capturing, [.stopPlayback, .abortRun, .play(.capturing)])
+            return interrupt()
+        default:
+            return []
+        }
+    }
+
+    /// You talk over what is being spoken.
+    private mutating func interrupt() -> [Action] {
+        guard !isBriefing else { return move(to: .capturing, [.stopPlayback, .play(.capturing)]) }
+        runInProgress = false
+        return move(to: .capturing, [.stopPlayback, .abortRun, .play(.capturing)])
+    }
+
+    private mutating func briefing(_ event: Event) -> [Action] {
+        switch (event, state) {
+        case (.briefing, .armed):
+            isBriefing = true
+            return move(to: .speaking, [.play(.briefing)])
+        case (.briefingEnded, .speaking) where isBriefing:
+            return move(to: .followUp, [startTimer(.followUp)])
         default:
             return []
         }
@@ -272,13 +305,13 @@ extension PocketMode {
         case (.replyEnded, .thinking(unsent: nil)):
             runInProgress = false
             return move(to: .followUp, [.cancelTimers, startTimer(.followUp)])
-        case (.replyEnded, .speaking):
+        case (.replyEnded, .speaking) where !isBriefing:
             runInProgress = false
             return move(to: .followUp, [startTimer(.followUp)])
         case let (.replyFailed(message), .thinking(unsent: nil)):
             runInProgress = false
             return move(to: .armed, [.cancelTimers, .play(.error), .speakError(message)])
-        case let (.replyFailed(message), .speaking):
+        case let (.replyFailed(message), .speaking) where !isBriefing:
             runInProgress = false
             return move(to: .armed, [.play(.error), .speakError(message)])
         case let (.photoRefused(message, hadRun), .thinking(unsent: nil)):
@@ -328,8 +361,7 @@ extension PocketMode {
             // The run keeps going: the next request steers it with queueMode interrupt.
             return move(to: .capturing, [.cancelTimers, .play(.capturing)])
         case .speaking:
-            runInProgress = false
-            return move(to: .capturing, [.stopPlayback, .abortRun, .play(.capturing)])
+            return interrupt()
         case .followUp:
             return move(to: .capturing, [.cancelTimers, .play(.capturing)])
         case .paused(.glassesOff):
@@ -389,21 +421,22 @@ extension PocketMode {
     }
 
     private mutating func stopCommand() -> [Action] {
+        let abort: [Action] = isBriefing ? [] : [.abortRun]
         let actions: [Action]
         switch state {
         case .capturing:
-            actions = [.abortRun]
+            actions = abort
         case .thinking:
             // Nothing was playing, so the sound is all that tells you it worked.
             actions = [.cancelTimers, .abortRun, .play(.armed)]
         case .followUp:
-            actions = [.cancelTimers, .abortRun]
+            actions = [.cancelTimers] + abort
         case .speaking:
-            actions = [.stopPlayback, .abortRun]
+            actions = [.stopPlayback] + abort
         case .off, .armed, .paused:
             return []
         }
-        runInProgress = false
+        if !isBriefing { runInProgress = false }
         return move(to: .armed, actions)
     }
 

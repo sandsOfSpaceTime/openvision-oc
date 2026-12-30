@@ -1,8 +1,9 @@
 // OpenVision OC - PocketModeController.swift
 // Pocket mode: the hands-free voice loop (docs/fork/PLAN.md section 7). OVCore's PocketMode decides;
 // this feeds it events from the recognizer, Silero, the player, the clock and the gateway, and
-// carries out its actions. Listening (the wake phrase, end of turn, barge-in) is here, and requests
-// and replies are in PocketModeController+Turns.swift. Transcripts reach the log only as private.
+// carries out its actions. Listening (the wake phrase, end of turn, barge-in) is here. Requests and replies
+// are in PocketModeController+Turns.swift, messages you didn't ask for in +Briefings, the glasses in
+// +Glasses and Diagnostics in +Diagnostics. Transcripts reach the log only as private.
 
 import Combine
 import Foundation
@@ -68,11 +69,13 @@ final class PocketModeController: ObservableObject {
         case endOfTurn, settle, noSpeech, stuck, utterance, sustainedSpeech
         /// The glasses said that they came off a moment ago.
         case comingOff
+        /// A message you didn't ask for waits, or its words follow its sound.
+        case briefing, briefingVoice
 
         /// It has to do with what is being said, so a pause ends it.
         var isAboutSpeech: Bool {
             switch self {
-            case .machine, .comingOff: return false
+            case .machine, .comingOff, .briefing, .briefingVoice: return false
             case .endOfTurn, .settle, .noSpeech, .stuck, .utterance, .sustainedSpeech: return true
             }
         }
@@ -89,7 +92,7 @@ final class PocketModeController: ObservableObject {
     @Published private(set) var inputName = ""
     @Published private(set) var recognizerName: String?
     /// The request as it is heard, and the reply.
-    @Published private(set) var heardText = ""
+    @Published var heardText = ""
     @Published var replyText = ""
 
     // MARK: For Diagnostics
@@ -105,7 +108,7 @@ final class PocketModeController: ObservableObject {
     /// The last thing Siri or Shortcuts asked for.
     @Published private(set) var lastSiri: String?
     /// What the microphone and the recognizer got while the glasses said "not worn".
-    private(set) var whileOff = WornPause()
+    var whileOff = WornPause()
     private(set) var trace = RecognizerTrace()
 
     let environment: PocketEnvironment
@@ -147,6 +150,8 @@ final class PocketModeController: ObservableObject {
     var endOfSpeech = Duration.zero
     /// The photo a request waits for, until the request is sent.
     var photoTask: Task<Void, Never>?
+    /// Messages you didn't ask for (PocketModeController+Briefings.swift).
+    var briefings = Briefings()
 
     private var timers: [TimerName: Task<Void, Never>] = [:]
     private var startTask: Task<Void, Never>?
@@ -155,8 +160,9 @@ final class PocketModeController: ObservableObject {
     private var startsOnScreen = false
     /// The app was opened since it was launched.
     private var hasOpened = false
-    private var worn = WornState()
-    private var batteryWarning = GlassesBatteryWarning()
+    // The glasses (PocketModeController+Glasses.swift).
+    var worn = WornState()
+    var batteryWarning = GlassesBatteryWarning()
     private var subscriptions: Set<AnyCancellable> = []
 
     init(_ environment: PocketEnvironment) {
@@ -177,6 +183,7 @@ final class PocketModeController: ObservableObject {
             speechStarted: { [weak self] in self?.speechStarted() },
             speechEnded: { [weak self] in self?.speechEnded() },
             inputChanged: { [weak self] in self?.inputChanged() },
+            routeChanged: { [weak self] in self?.hushBriefing("the sound may go somewhere else") },
             glassesLost: { [weak self] in self?.handle(.microphoneMoved) },
             playbackLost: { [weak self] in self?.environment.speaker.restart() },
             interruptionBegan: { [weak self] in self?.handle(.interruptionBegan) },
@@ -204,6 +211,9 @@ final class PocketModeController: ObservableObject {
     private var isPaired: Bool { environment.isPaired?() ?? environment.gateway.isPaired }
 
     var now: Duration { environment.now() }
+
+    /// Neither you nor the app speaks, and nothing said is still being looked at.
+    var isQuiet: Bool { !isSpeechOn && transcript.text.isEmpty && environment.speaker.isIdle }
 
     // MARK: - Start and stop
 
@@ -309,6 +319,7 @@ final class PocketModeController: ObservableObject {
         lastStop = nil
         lastSiri = nil
         whileOff = WornPause()
+        briefings = Briefings()
         turns = []
         stoppedTurns = []
         heardText = ""
@@ -328,6 +339,9 @@ final class PocketModeController: ObservableObject {
         isSpeechOn = false
         unheard = 0
         whileOff = WornPause()
+        let isWorn = briefings.isWorn
+        briefings = Briefings()
+        briefings.isWorn = isWorn
         wakes = 0
         misses = 0
         bargeIns = 0
@@ -401,6 +415,7 @@ final class PocketModeController: ObservableObject {
 
     private func connectionChanged(to connection: AIConnectionState) {
         guard state != .off else { return }
+        if connection != .connected, machine.isConnected { briefings.connectionLost = now }
         switch connection {
         case .connected:
             if !machine.isConnected { handle(.connectionRestored) }
@@ -450,18 +465,9 @@ extension PocketModeController {
         OCLog.count(.listeningStops)
     }
 
-    /// Whether anything reached the app while the glasses said "not worn" (docs/fork/DECISIONS.md 126).
-    private func noteWorn(from old: PocketMode.State, to new: PocketMode.State) {
-        if !old.isWithoutGlasses, new.isWithoutGlasses {
-            whileOff.begin(at: now)
-        } else if old.isWithoutGlasses, !new.isWithoutGlasses {
-            whileOff.end(at: now)
-            if let summary = whileOff.summary(at: now) { OCLog.info(.glasses, "\(summary, privacy: .public)") }
-        }
-    }
-
     private func entered(_ state: PocketMode.State) {
         if !state.isThinking { cancelPhoto() }
+        noteBriefing(state)
         switch state {
         case .capturing:
             cancel(.utterance)
@@ -562,7 +568,7 @@ extension PocketModeController {
 // MARK: - Timers
 
 extension PocketModeController {
-    private func startTimer(
+    func startTimer(
         _ name: TimerName, _ delay: Duration, _ action: @escaping @MainActor (PocketModeController) -> Void
     ) {
         timers[name]?.cancel()
@@ -575,46 +581,13 @@ extension PocketModeController {
         }
     }
 
-    private func cancel(_ name: TimerName) {
+    func cancel(_ name: TimerName) {
         timers.removeValue(forKey: name)?.cancel()
     }
 
     /// Not the glasses': they can come off while Pocket mode is off.
     private func cancelAllTimers() {
         for timer in timers.keys where timer != .comingOff { cancel(timer) }
-    }
-}
-
-// MARK: - The glasses
-
-extension PocketModeController {
-    /// Taking the glasses off pauses, if they are the microphone: on the phone's own it goes on.
-    private func glassesChanged(_ reading: GlassesReading) {
-        batteryWarning.update(reading.battery)
-        if let isWorn = reading.isWorn {
-            switch worn.update(isWorn: isWorn) {
-            case .none: break
-            case .wait: startTimer(.comingOff, WornState.settle) { $0.glassesCameOff() }
-            case .ignored:
-                cancel(.comingOff)
-                OCLog.info(.glasses, "A short \"not worn\" was ignored")
-            case .putOn: handle(.glassesOn)
-            }
-        }
-        if state == .armed { warnAboutBattery() }
-    }
-
-    private func glassesCameOff() {
-        guard worn.settled(), environment.audio.usesGlasses else { return }
-        handle(.glassesOff)
-    }
-
-    /// Once, and never into a reply.
-    private func warnAboutBattery() {
-        guard let level = batteryWarning.due else { return }
-        batteryWarning.said()
-        OCLog.info(.glasses, "Said that the glasses' battery is low")
-        environment.speaker.speak("Your glasses' battery is at \(level) percent.")
     }
 }
 

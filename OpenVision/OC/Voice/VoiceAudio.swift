@@ -19,6 +19,9 @@ protocol PocketAudio: AnyObject {
     var inputName: String { get }
     /// The microphone in use is a Bluetooth hands-free one: the glasses'.
     var usesGlasses: Bool { get }
+    /// The sound goes to the glasses or another headset, so nobody else hears it. False while the route
+    /// changes.
+    var isPrivate: Bool { get }
     /// True once Silero is loaded and says when you speak.
     var detectsSpeech: Bool { get }
     var events: PocketAudioEvents { get set }
@@ -42,6 +45,8 @@ struct PocketAudioEvents {
     var speechStarted: @MainActor () -> Void = {}
     var speechEnded: @MainActor () -> Void = {}
     var inputChanged: @MainActor () -> Void = {}
+    /// The route is changing: the sound can come from somewhere else.
+    var routeChanged: @MainActor () -> Void = {}
     /// The glasses' Bluetooth went, and another microphone took over.
     var glassesLost: @MainActor () -> Void = {}
     /// The engine was started again: what was playing is gone.
@@ -97,6 +102,8 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
     private(set) var otherAudio: String?
     private(set) var inputName = ""
     private(set) var usesGlasses = false
+    private var hasPrivateOutput = false
+    var isPrivate: Bool { hasPrivateOutput && isWanted && !isStarting && watch == nil }
     let speechFormat = VoiceAudio.playerFormat
 
     private nonisolated static let playerFormat = AVAudioFormat(
@@ -247,6 +254,7 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
         isStarting = false
         isVoiceProcessingOn = false
         otherAudio = nil
+        hasPrivateOutput = false
         needsSession = false
         ownStart = nil
         hasOwnChange = false
@@ -408,6 +416,7 @@ extension VoiceAudio {
     private func routeChanged() {
         guard isWanted else { return }
         changes += 1
+        events.routeChanged()
         if isOwnChangeLikely, !hasOwnChange {
             hasOwnChange = true
             OCLog.info(.audio, "The route or the engine changed just after voice processing started on the glasses")
@@ -543,6 +552,7 @@ extension VoiceAudio {
     }
 
     private func show(_ status: VoiceEngineHost.Status) {
+        hasPrivateOutput = status.isPrivate
         // They are only away for a moment: taking them off must still pause.
         guard status.isHandsFree || !isOwnChangeLikely else { return }
         usesGlasses = status.isHandsFree

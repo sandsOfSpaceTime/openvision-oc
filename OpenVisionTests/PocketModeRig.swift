@@ -55,6 +55,7 @@ final class FakeAudio: PocketAudio {
     var otherAudio: String? = "advanced ducking on, minimum level"
     var inputName = "Test glasses"
     var usesGlasses = true
+    var isPrivate = true
     var detectsSpeech = true
     var events = PocketAudioEvents()
     var error: (any Error)?

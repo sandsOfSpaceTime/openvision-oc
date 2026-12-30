@@ -285,6 +285,7 @@ final class PocketPhotoTests: XCTestCase {
         XCTAssertEqual(old.photoPhrases, "read this")
         XCTAssertFalse(old.savesPhotos)
         XCTAssertFalse(old.startsWhenOpened)
+        XCTAssertTrue(old.speaksBriefings)
         XCTAssertEqual(old.wakePhrase, "Hey Friday")
     }
 }

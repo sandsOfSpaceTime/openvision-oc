@@ -35,8 +35,29 @@ extension PocketAudioSession {
                 return .init(input: route.inputs.first?.uid, output: route.outputs.first?.uid)
             },
             inputName: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "No microphone" },
-            isHandsFree: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType == .bluetoothHFP }
+            isHandsFree: { AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType == .bluetoothHFP },
+            isPrivate: {
+                let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+                return isPrivate(outputs.map { (type: $0.portType, name: $0.portName) })
+            }
         )
+    }
+
+    /// Whether only the person wearing them hears `outputs` (docs/fork/DECISIONS.md 136). Music over Bluetooth
+    /// can go to a loudspeaker, so there only the glasses' names count. A car kit or a loudspeaker for
+    /// calls says it is hands-free, as a headset does, and can't be told from one.
+    static func isPrivate(_ outputs: [(type: AVAudioSession.Port, name: String)]) -> Bool {
+        !outputs.isEmpty && outputs.allSatisfy { output in
+            switch output.type {
+            case .bluetoothHFP, .bluetoothLE, .headphones: return true
+            case .bluetoothA2DP: return isGlasses(output.name)
+            default: return false
+            }
+        }
+    }
+
+    private static func isGlasses(_ name: String) -> Bool {
+        ["ray-ban", "meta", "oakley"].contains { name.localizedCaseInsensitiveContains($0) }
     }
 
     static func options(hasHandsFree: Bool, usesUpstreams: Bool) -> AVAudioSession.CategoryOptions {
@@ -75,9 +96,7 @@ extension PocketAudioSession {
     private static func preferGlassesInput() {
         let session = AVAudioSession.sharedInstance()
         let handsFree = handsFreeInputs()
-        let glasses = handsFree.first { port in
-            ["ray-ban", "meta", "oakley"].contains { port.portName.localizedCaseInsensitiveContains($0) }
-        }
+        let glasses = handsFree.first { isGlasses($0.portName) }
         guard let input = glasses ?? handsFree.first else { return }
         guard session.currentRoute.inputs.first?.uid != input.uid else { return }
         try? session.setPreferredInput(input)

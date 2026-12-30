@@ -185,7 +185,10 @@ extension PocketModeController {
             // A session message that names no run belongs to the one going on.
             index = currentIndex
         }
-        guard let index else { return }
+        guard let index else {
+            receiveBriefing(reply)
+            return
+        }
         let isCurrent = turns[index].id == currentTurn
         if !turns[index].hasAnswered, reply.reply.hasText {
             turns[index].hasAnswered = true
@@ -210,7 +213,7 @@ extension PocketModeController {
                 handle(.firstSentence)
             }
             // Not after Thinking gave up, or while you ask the next question.
-            guard machine.state == .speaking else { return }
+            guard machine.state == .speaking, !machine.isBriefing else { return }
             environment.speaker.speak(sentence)
         }
     }
@@ -224,7 +227,7 @@ extension PocketModeController {
         switch ending {
         case .finished:
             // Follow-up starts once everything was heard.
-            if environment.speaker.isIdle || machine.state != .speaking {
+            if environment.speaker.isIdle || machine.state != .speaking || machine.isBriefing {
                 replyWasHeard()
             }
         case .failed(let message):
@@ -246,6 +249,7 @@ extension PocketModeController {
 
     /// Puts the reply in History, unless the chat already did.
     private func keep(_ turn: VoiceTurn) {
+        briefings.lastAnswer = turn.reply.text
         guard turn.hasOwnText, !turn.reply.text.isEmpty else { return }
         environment.history.addReply(turn.reply.text)
     }
@@ -254,9 +258,9 @@ extension PocketModeController {
 
     func sentenceStarted(_ sentence: String) {
         echoGuard.started(sentence, at: now)
-        guard machine.state == .speaking, let index = currentIndex, turns[index].timings.firstAudio == nil else {
-            return
-        }
+        guard machine.state == .speaking, !machine.isBriefing, let index = currentIndex,
+              turns[index].timings.firstAudio == nil
+        else { return }
         turns[index].timings.firstAudio = now
         log(turns[index])
         turns[index].hasLoggedTimings = true
@@ -264,6 +268,10 @@ extension PocketModeController {
 
     func speakerIsIdle() {
         echoGuard.ended(at: now)
+        if machine.isBriefing, machine.state == .speaking {
+            briefingWasHeard()
+            return
+        }
         guard machine.state == .speaking, let index = currentIndex, turns[index].reply.isFinished else { return }
         replyWasHeard()
     }

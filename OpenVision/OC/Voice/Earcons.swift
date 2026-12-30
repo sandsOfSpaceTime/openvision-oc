@@ -6,7 +6,7 @@ import AVFoundation
 import OVCore
 
 enum Earcon: CaseIterable {
-    case armed, capturing, sent, stillWorking, error, stopped, pairingNeeded
+    case armed, capturing, sent, stillWorking, error, stopped, pairingNeeded, briefing
 
     /// Nil for the cue that is spoken instead.
     init?(_ cue: PocketMode.Cue) {
@@ -17,6 +17,7 @@ enum Earcon: CaseIterable {
         case .stillWorking: self = .stillWorking
         case .error: self = .error
         case .stopped: self = .stopped
+        case .briefing: self = .briefing
         case .listeningAgain: return nil
         }
     }
@@ -43,6 +44,9 @@ enum Earcon: CaseIterable {
             return [Tone(frequency: 520, seconds: 0.1), Tone(frequency: 0, seconds: 0.06),
                     Tone(frequency: 520, seconds: 0.1), Tone(frequency: 0, seconds: 0.06),
                     Tone(frequency: 780, seconds: 0.18)]
+        case .briefing:
+            return [Tone(frequency: 1_047, seconds: 0.1), Tone(frequency: 784, seconds: 0.1),
+                    Tone(frequency: 1_047, seconds: 0.16)]
         }
     }
 

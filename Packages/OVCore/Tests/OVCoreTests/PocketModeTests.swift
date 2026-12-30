@@ -26,7 +26,8 @@ struct PocketModeTests {
         .replyFailed(message: error),
         .bargeIn, .interruptionBegan, .interruptionEnded, .microphoneRefused, .glassesOff, .glassesOn,
         .microphoneReturned, .microphoneMoved, .connectionLost, .connectionRestored, .timeout(.stillWorking),
-        .timeout(.giveUp), .timeout(.followUp), .timeout(.longInterruption), .timeout(.glassesOff)
+        .timeout(.giveUp), .timeout(.followUp), .timeout(.longInterruption), .timeout(.glassesOff),
+        .briefing, .briefingEnded
     ]
 
     struct Row: Sendable, CustomTestStringConvertible {
@@ -64,6 +65,7 @@ struct PocketModeTests {
         Row(from: .armed, event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
         Row(from: .armed, event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .armed, event: .microphoneMoved, next: .armed, actions: [.play(.listeningAgain)]),
+        Row(from: .armed, event: .briefing, next: .speaking, actions: [.play(.briefing)]),
 
         Row(from: .capturing, event: .stop, next: .off, actions: toOff),
         Row(from: .capturing, event: .microphoneRefused, next: .off, actions: refused),
@@ -222,6 +224,71 @@ struct PocketModeTests {
             #expect(mode.state == state, "\(state) + \(event)")
             #expect(actions.isEmpty, "\(state) + \(event)")
         }
+    }
+
+    /// Speaking a message you didn't ask for, while a run of yours that it stopped waiting for goes on.
+    private static func briefing() -> PocketMode {
+        var mode = machine(.armed, running: true)
+        _ = mode.handle(.briefing)
+        return mode
+    }
+
+    @Test("A briefing is spoken, then you can ask about it without the wake phrase")
+    func briefingToTheEnd() {
+        var mode = Self.briefing()
+        #expect(mode.state == .speaking)
+        #expect(mode.isBriefing)
+        #expect(mode.handle(.briefingEnded) == [.startTimer(.followUp, .seconds(6))])
+        #expect(mode.state == .followUp)
+        #expect(mode.handle(.speechStarted) == [.cancelTimers, .play(.capturing)])
+        #expect(mode.handle(.speechEnded(request: Self.question)).first
+            == .send(request: Self.question, interruptRun: true), "the run it didn't touch")
+        #expect(!mode.isBriefing)
+    }
+
+    @Test("Stopping or interrupting a briefing ends only the sound: no run is aborted")
+    func briefingStopped() {
+        var mode = Self.briefing()
+        #expect(mode.handle(.stopCommand) == [.stopPlayback])
+        #expect(mode.state == .armed)
+        #expect(mode.runInProgress)
+        #expect(!mode.isBriefing)
+
+        for event in [Event.wake, .bargeIn] {
+            var mode = Self.briefing()
+            #expect(mode.handle(event) == [.stopPlayback, .play(.capturing)])
+            #expect(mode.state == .capturing)
+            #expect(mode.handle(.speechEnded(request: "Stop.")).isEmpty, "you meant the briefing")
+            #expect(mode.state == .armed)
+            #expect(mode.runInProgress)
+        }
+
+        var heard = Self.briefing()
+        _ = heard.handle(.briefingEnded)
+        #expect(heard.handle(.stopCommand) == [.cancelTimers])
+        #expect(heard.runInProgress)
+    }
+
+    @Test("An older run that ends during a briefing doesn't end the briefing")
+    func runEndsDuringABriefing() {
+        for event in [Event.replyEnded, .replyFailed(message: Self.error)] {
+            var mode = Self.briefing()
+            #expect(mode.handle(event).isEmpty)
+            #expect(mode.state == .speaking)
+            #expect(!mode.runInProgress)
+        }
+    }
+
+    @Test("A pause ends a briefing, and the next reply is an ordinary one")
+    func briefingPaused() {
+        var mode = Self.briefing()
+        #expect(mode.handle(.glassesOff) == Self.takeOff)
+        #expect(!mode.isBriefing)
+        _ = mode.handle(.glassesOn)
+        _ = mode.handle(.wake)
+        _ = mode.handle(.speechEnded(request: Self.question))
+        _ = mode.handle(.firstSentence)
+        #expect(mode.handle(.stopCommand) == [.stopPlayback, .abortRun])
     }
 
     @Test("The table names only sample states and events")

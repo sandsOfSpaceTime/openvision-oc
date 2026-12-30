@@ -100,6 +100,15 @@ struct PocketVoiceSettingsView: View {
             }
 
             Section {
+                Toggle(Briefings.setting, isOn: voice.speaksBriefings)
+                    .accessibilityIdentifier("voice.speaksBriefings")
+            } footer: {
+                Text("Such as a morning brief from your agent. Only through the glasses or another headset, and only "
+                     + "while the glasses say that they're worn. A message waits up to 10 minutes for that; Chat and "
+                     + "History have it either way.")
+            }
+
+            Section {
                 Toggle("Upstream's audio options", isOn: voice.usesUpstreamAudioOptions)
                     .accessibilityIdentifier("voice.upstreamAudio")
             } header: {

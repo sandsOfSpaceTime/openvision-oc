@@ -71,6 +71,8 @@ struct PocketAudioSession: Sendable {
     var inputName: @Sendable () -> String
     /// The input is a Bluetooth hands-free microphone: the glasses'.
     var isHandsFree: @Sendable () -> Bool = { false }
+    /// The sound goes to the glasses or another headset.
+    var isPrivate: @Sendable () -> Bool = { false }
 }
 
 final class VoiceEngineHost: @unchecked Sendable {
@@ -96,6 +98,7 @@ final class VoiceEngineHost: @unchecked Sendable {
         let reading: AudioRestartPolicy.Reading
         let inputName: String
         let isHandsFree: Bool
+        let isPrivate: Bool
     }
 
     private let queue: DispatchQueue
@@ -183,7 +186,8 @@ final class VoiceEngineHost: @unchecked Sendable {
                     canStartAgain: self.unit?.hasCurrentFormat ?? false
                 ),
                 inputName: self.session.inputName(),
-                isHandsFree: self.session.isHandsFree()
+                isHandsFree: self.session.isHandsFree(),
+                isPrivate: self.session.isPrivate()
             )
         }
     }

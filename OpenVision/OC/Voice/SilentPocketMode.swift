@@ -61,6 +61,7 @@ private final class SilentAudio: PocketAudio {
     var otherAudio: String? { nil }
     var inputName: String { "Mock glasses" }
     var usesGlasses: Bool { true }
+    var isPrivate: Bool { true }
     var detectsSpeech: Bool { true }
     var events = PocketAudioEvents()
 

@@ -274,7 +274,8 @@ struct GatewaySessionMessageTests {
             messageId: "test-message-37",
             runId: "test-run-9",
             seq: 36,
-            text: haiku
+            text: haiku,
+            wasMissed: true
         ))
         next.drop()
         await harness.waitOutReconnect()
@@ -504,7 +505,8 @@ extension ChatSessionMessage {
             seq: seq,
             text: text,
             isIncomplete: isIncomplete,
-            wasFetchedWhole: wasFetchedWhole
+            wasFetchedWhole: wasFetchedWhole,
+            wasMissed: wasMissed
         )
     }
 }

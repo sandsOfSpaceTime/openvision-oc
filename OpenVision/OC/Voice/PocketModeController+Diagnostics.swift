@@ -56,6 +56,7 @@ extension PocketModeController {
         if let lastSiri { lines.append("Siri's last command: \(lastSiri)") }
         if let lastStop { lines.append("Listening last stopped: \(lastStop)") }
         if let whileOff = whileOff.summary(at: now) { lines.append(whileOff) }
+        if let messages = briefings.summary { lines.append(messages) }
         lines.append("Since Pocket mode started: \(wakes) wakes, \(misses) near misses, \(bargeIns) interruptions")
         return lines + timings.lines + photos.map { "Photo: \($0.summary)" } + trace.lines
     }

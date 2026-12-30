@@ -67,6 +67,7 @@ private final class EngineLab: @unchecked Sendable {
         var refusals = 0
         var refusesAll = false
         var isHandsFree = false
+        var isPrivate = false
         /// Starts with voice processing on the glasses that throw the route onto the phone for a moment
         /// and stop the engine, as iOS did in build 8.5.
         var flickers = 0
@@ -192,7 +193,8 @@ final class VoiceAudioTests: XCTestCase {
             deactivate: { lab.set { $0.deactivations += 1 } },
             preferGlasses: {},
             devices: { lab.counts.devices }, inputName: { lab.counts.devices.input ?? "" },
-            isHandsFree: { lab.counts.isHandsFree }
+            isHandsFree: { lab.counts.isHandsFree },
+            isPrivate: { lab.counts.isPrivate }
         )
         let host = VoiceEngineHost(
             session: session,
@@ -483,6 +485,34 @@ final class VoiceAudioTests: XCTestCase {
         XCTAssertTrue(OtherAudio.ducking.enableAdvancedDucking.boolValue)
         XCTAssertEqual(OtherAudio.ducking.duckingLevel, .min)
         XCTAssertEqual(OtherAudio.summary(OtherAudio.ducking), "advanced ducking on, minimum level")
+    }
+
+    /// Decision 136: nothing private may go on when the glasses' Bluetooth goes, not even until the route
+    /// has settled.
+    func testTheOutputIsPrivateOnlyOnceItIsKnownToBe() async throws {
+        var changes = 0
+        audio.events.routeChanged = { changes += 1 }
+        XCTAssertFalse(audio.isPrivate)
+        lab.set { $0.isPrivate = true }
+        try await start()
+        await pass(.seconds(4))
+        XCTAssertTrue(audio.isPrivate)
+        XCTAssertEqual(changes, 0)
+
+        lab.set { $0.isPrivate = false }
+        changeRoute()
+        await breathe()
+        XCTAssertEqual(changes, 1, "at once")
+        XCTAssertFalse(audio.isPrivate, "and not before it was looked at")
+        await pass(.seconds(4))
+        XCTAssertFalse(audio.isPrivate)
+
+        lab.set { $0.isPrivate = true }
+        changeRoute()
+        await pass(.seconds(4))
+        XCTAssertTrue(audio.isPrivate)
+        audio.stop(playing: nil)
+        XCTAssertFalse(audio.isPrivate)
     }
 
     func testDiagnosticsCanAskTheEngineAboutOtherAudio() async throws {
