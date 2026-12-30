@@ -2,6 +2,7 @@
 // Pocket mode in a pocket (docs/fork/PLAN.md sections 7, 8 and 12): calls, a microphone iOS keeps, the
 // app coming back on screen, the glasses coming off, their battery, and Siri.
 
+import AVFoundation
 import OVCore
 import XCTest
 @testable import OpenVision
@@ -202,6 +203,54 @@ final class PocketInterruptionTests: XCTestCase {
         XCTAssertNotEqual(pocketMode.state, .paused(.glassesOff))
     }
 
+    /// Build 10.5: "Hey Jarvis" was never recognised while they said "not worn", and nothing told a muted
+    /// microphone from a recognizer that heard nothing (D43).
+    func testDiagnosticsSaysWhatCameWhileNotWorn() async throws {
+        wear(true)
+        _ = try await rig.armed()
+        XCTAssertFalse(pocketMode.diagnosticLines.contains { $0.contains("not worn") })
+        try play(level: 1)
+        await takeOff()
+        let muted = "This \"not worn\" pause: 0 s, no sound from the microphone, speech heard 0x, recognizer results 0"
+        XCTAssertTrue(pocketMode.diagnosticLines.contains(muted), "\(pocketMode.diagnosticLines)")
+
+        try play(level: 0.001)
+        try play(level: 0.1)
+        try play(level: 0)
+        await rig.say("What a nice day this is")
+        await rig.pass(.milliseconds(1_700))
+        wear(true)
+        try play(level: 1)
+        let heard = "Last \"not worn\" pause: 3 s, loudest sound -20 dB, speech heard 1x, recognizer results 2"
+        XCTAssertTrue(pocketMode.diagnosticLines.contains(heard), "\(pocketMode.diagnosticLines)")
+        OCLog.store.flush()
+        XCTAssertTrue(OCLog.store.logText().contains(heard))
+        XCTAssertFalse(OCLog.store.logText().contains("nice day"), "never the words")
+    }
+
+    /// The recognizer is checked then too: with no results, it may be deaf.
+    func testSpeechWithoutResultsWhileNotWornIsNoticed() async throws {
+        wear(true)
+        _ = try await rig.armed()
+        await takeOff()
+        for _ in 0...PocketModeController.unheardLimit {
+            rig.audio.events.speechStarted()
+            await rig.pass(.milliseconds(500))
+            rig.audio.events.speechEnded()
+            await rig.pass(.milliseconds(500))
+        }
+        XCTAssertEqual(rig.recognizer.unheard, 1)
+    }
+
+    /// The microphone gives a sound this loud.
+    private func play(level: Float) throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64))
+        buffer.frameLength = 64
+        try XCTUnwrap(buffer.floatChannelData)[0][3] = -level
+        try XCTUnwrap(rig.audio.feed)(buffer)
+    }
+
     func testGlassesLeftOffStillStopAfterTheWakePhrase() async throws {
         wear(true)
         _ = try await rig.armed()
@@ -292,6 +341,70 @@ final class PocketInterruptionTests: XCTestCase {
         XCTAssertFalse(pocketMode.isRunning)
         let lines = pocketMode.diagnosticLines
         XCTAssertTrue(lines.contains("Listening last stopped: Siri or Shortcuts"), "\(lines)")
+    }
+
+    /// Build 10.5: Siri opened the app, nothing listened, and the log had no trace of its command (D37).
+    func testSirisCommandsAreOnRecord() async throws {
+        _ = try await rig.gateway.connected()
+        rig.isOnScreen = false
+        pocketMode.siriAsked(to: .start)
+        var lines = pocketMode.diagnosticLines
+        XCTAssertTrue(lines.contains("Siri's last command: start, with the app off screen"), "\(lines)")
+        rig.isOnScreen = true
+        rig.cameOnScreen.send()
+        await rig.eventually("armed") { pocketMode.state == .armed }
+        pocketMode.siriAsked(to: .stop)
+        XCTAssertEqual(pocketMode.state, .off)
+        lines = pocketMode.diagnosticLines
+        XCTAssertTrue(lines.contains("Siri's last command: stop, with the app on screen"), "\(lines)")
+    }
+
+    /// So that "start OpenVision" works even when Siri only opens the app (decision 135).
+    func testItListensOnceTheAppOpensIfYouWantThat() async throws {
+        rig.settings.startsWhenOpened = true
+        _ = try await rig.gateway.connected()
+        rig.isOnScreen = false
+        pocketMode.appOpened()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning, "not before it is on screen")
+        rig.isOnScreen = true
+        rig.cameOnScreen.send()
+        await rig.eventually("armed") { pocketMode.state == .armed }
+
+        pocketMode.stop(.button)
+        pocketMode.appOpened()
+        rig.cameOnScreen.send()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning, "once for each launch")
+    }
+
+    func testOpeningTheAppStartsNothingOtherwise() async throws {
+        pocketMode.appOpened()
+        rig.settings.startsWhenOpened = true
+        pocketMode.appOpened()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning, "the setting was off when it opened")
+
+        let other = PocketRig()
+        defer { other.tearDown() }
+        other.settings.startsWhenOpened = true
+        other.pocketMode.appOpened()
+        await other.settle()
+        XCTAssertFalse(other.pocketMode.isRunning)
+        XCTAssertNil(other.pocketMode.problem, "not paired yet")
+        XCTAssertEqual(other.audio.played, [])
+    }
+
+    func testAStopWinsOverAnOpeningThatWaitsForTheScreen() async throws {
+        rig.settings.startsWhenOpened = true
+        _ = try await rig.gateway.connected()
+        rig.isOnScreen = false
+        pocketMode.appOpened()
+        pocketMode.siriAsked(to: .stop)
+        rig.isOnScreen = true
+        rig.cameOnScreen.send()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning)
     }
 
     func testWaitingSummariesRunWhenItStopsButNotForMeetingNotes() async throws {

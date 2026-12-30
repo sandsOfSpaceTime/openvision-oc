@@ -260,7 +260,7 @@ extension GatewayClient {
             let isNew = !sameSession || (message.seq.map { $0 > mark.seq } ?? false)
             let isRetry = message.messageId.map { retryMessageIds.remove($0) != nil } ?? false
             if isNew || isRetry {
-                report(message, runId: message.runId, messageId: message.messageId, seq: message.seq)
+                report(message, runId: message.runId, messageId: message.messageId, seq: message.seq, wasMissed: true)
             }
         }
         reconcileMark = GatewayReconcileMark(
@@ -281,7 +281,7 @@ extension GatewayClient {
     /// Reports an assistant message with text once, by id: whole, fetched with `chat.message.get`
     /// when it was cut short (its default limit is 1,000,000 characters), or marked incomplete if
     /// that fails. Never as if a cut message were whole.
-    func report(_ message: ChatMessage, runId: String?, messageId: String?, seq: Int?) {
+    func report(_ message: ChatMessage, runId: String?, messageId: String?, seq: Int?, wasMissed: Bool = false) {
         guard message.role == "assistant", !message.isStreamSegment, !message.text.isBlank else { return }
         if let messageId {
             guard !reportedMessageIds.contains(messageId) else { return }
@@ -297,17 +297,22 @@ extension GatewayClient {
                 seq: seq,
                 text: message.text,
                 isIncomplete: message.isTruncated,
+                wasMissed: wasMissed,
                 shape: message.shape
             ))))
             return
         }
         let linkId = link.id
         link.tasks.append(Task { [weak self] in
-            await self?.fetchWhole(message, runId: runId, messageId: messageId, seq: seq, linkId: linkId)
+            await self?.fetchWhole(
+                message, runId: runId, messageId: messageId, seq: seq, wasMissed: wasMissed, linkId: linkId
+            )
         })
     }
 
-    private func fetchWhole(_ message: ChatMessage, runId: String?, messageId: String, seq: Int?, linkId: Int) async {
+    private func fetchWhole(
+        _ message: ChatMessage, runId: String?, messageId: String, seq: Int?, wasMissed: Bool, linkId: Int
+    ) async {
         let result = try? await self.message(id: messageId)
         guard isCurrent(linkId) else {
             // The socket went first: the next reconcile reports it.
@@ -323,6 +328,7 @@ extension GatewayClient {
                 seq: seq,
                 text: whole.text,
                 wasFetchedWhole: true,
+                wasMissed: wasMissed,
                 shape: whole.shape
             )
         } else {
@@ -332,6 +338,7 @@ extension GatewayClient {
                 seq: seq,
                 text: message.text,
                 isIncomplete: true,
+                wasMissed: wasMissed,
                 shape: message.shape
             )
         }

@@ -104,6 +104,32 @@ struct PhotoAttemptTests {
     }
 }
 
+struct PhotoRefusalTests {
+    private func reason(_ isHot: Bool?, _ battery: Int?) -> PhotoRefusal.Reason {
+        PhotoRefusal(isHot: isHot, battery: battery, wasResumed: true).reason
+    }
+
+    @Test("The glasses' readings say why, or that it's neither heat nor the battery")
+    func reasons() {
+        #expect(reason(true, 5) == .heat)
+        #expect(reason(true, nil) == .heat)
+        #expect(reason(false, 10) == .battery)
+        #expect(reason(nil, 3) == .battery)
+        #expect(reason(false, 80) == .neither)
+        #expect(reason(nil, 80) == .unknown)
+        #expect(reason(false, nil) == .unknown)
+    }
+
+    @Test("Build 10.5: refused in a resumed session at 80%, it is tried again; in a new session it isn't")
+    func triesAgain() {
+        #expect(PhotoRefusal(isHot: false, battery: 80, wasResumed: true).triesAgain)
+        #expect(!PhotoRefusal(isHot: false, battery: 80, wasResumed: false).triesAgain)
+        #expect(PhotoRefusal(isHot: nil, battery: nil, wasResumed: true).triesAgain)
+        #expect(!PhotoRefusal(isHot: true, battery: 80, wasResumed: true).triesAgain)
+        #expect(!PhotoRefusal(isHot: false, battery: 9, wasResumed: true).triesAgain)
+    }
+}
+
 struct PhotoLimitsTests {
     private func policy(payload: Int, image: Int?) throws -> HelloOk.Policy {
         var json: [String: Any] = ["maxPayload": payload, "maxBufferedBytes": 1, "tickIntervalMs": 1]

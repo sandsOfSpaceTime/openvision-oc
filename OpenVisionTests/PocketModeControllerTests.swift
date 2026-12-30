@@ -230,6 +230,57 @@ final class PocketModeControllerTests: XCTestCase {
         XCTAssertEqual(rig.questions.count, 1)
     }
 
+    /// The wake phrase isn't needed for it (decision 134).
+    func testStopOnItsOwnWhileThinkingStopsTheRun() async throws {
+        let socket = try await rig.armed()
+        let run = try await rig.ask("Hey Jarvis, do something slow", on: socket)
+        await rig.pass(.seconds(2))
+        await rig.say("Stop.")
+        XCTAssertEqual(pocketMode.state, .armed)
+        let abort = try await socket.nextRequest()
+        XCTAssertEqual(abort.method, "chat.abort")
+        XCTAssertEqual(abort.params["runId"]?.string, run)
+        XCTAssertEqual(rig.audio.played.last, .armed, "you hear that it worked")
+        XCTAssertEqual(rig.questions.count, 1)
+    }
+
+    func testStopOnItsOwnDropsARequestThatWaitsForTheConnection() async throws {
+        let socket = try await rig.armed()
+        socket.drop()
+        await rig.eventually("the loss") { !pocketMode.machine.isConnected }
+        await rig.say("Hey Jarvis, what time is it?")
+        XCTAssertEqual(pocketMode.state, .thinking(unsent: "what time is it?"))
+        await rig.pass(.milliseconds(500))
+        await rig.say("Stop")
+        XCTAssertEqual(pocketMode.state, .armed)
+        XCTAssertEqual(rig.questions, [])
+    }
+
+    func testOtherWordsWhileThinkingStopNothing() async throws {
+        let socket = try await rig.armed()
+        _ = try await rig.ask("Hey Jarvis, do something slow", on: socket)
+        await rig.pass(.seconds(2))
+        await rig.say("Stop the timer on MoonShot")
+        XCTAssertEqual(pocketMode.state, .thinking(unsent: nil))
+        await rig.pass(.seconds(3))
+        // The recognizer can be behind: at first it has only the first word.
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        rig.hear("Stop")
+        await rig.pass(.milliseconds(300))
+        rig.audio.events.speechEnded()
+        await rig.pass(.milliseconds(200))
+        rig.hear("Stop the timer", final: true)
+        await rig.pass(.seconds(1))
+        XCTAssertEqual(pocketMode.state, .thinking(unsent: nil))
+    }
+
+    func testDiagnosticsShowsWhatHappensToOtherAudio() async throws {
+        _ = try await rig.armed()
+        let lines = pocketMode.diagnosticLines
+        XCTAssertTrue(lines.contains("Other apps' audio: advanced ducking on, minimum level"), "\(lines)")
+    }
+
     func testStopAloneWhileArmedDoesNothing() async throws {
         _ = try await rig.armed()
         await rig.say("Stop")

@@ -54,6 +54,7 @@ struct PocketVoiceView: View {
         .onAppear {
             gateway.start()
             notesBridge.install()
+            pocketMode.appOpened()
         }
     }
 
@@ -152,7 +153,7 @@ struct PocketVoiceView: View {
         case .off: return "Nothing is listening. Speech is recognised on this phone, and only what you ask is sent."
         case .armed: return "Then ask your question."
         case .capturing: return "Stop talking to send it."
-        case .thinking: return "Say \"\(phrase), stop\" to cancel."
+        case .thinking: return "Say \"stop\" to cancel."
         case .speaking: return "Talk over it to interrupt."
         case .followUp: return "You can ask again without \"\(phrase)\"."
         case .paused(let reasons):

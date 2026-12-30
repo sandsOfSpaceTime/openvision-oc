@@ -125,8 +125,10 @@ final class PhotoRun {
         }.store(in: tokens)
         camera.photo.errorPublisher.listen { error in
             let device = session.device
-            let problem = GlassesProblem(error, thermal: device?.thermalLevel, battery: device?.batteryLevel)
-            Self.failed(problem, .photoFailed, feed)
+            let thermal = device?.thermalLevel, battery = device?.batteryLevel
+            let readings = "heat \(thermal?.logName ?? "?"), battery \(battery.map { "\($0)%" } ?? "?")"
+            OCLog.info(.glasses, "The glasses when the photo failed: \(readings, privacy: .public)")
+            Self.failed(GlassesProblem(error, thermal: thermal, battery: battery), .photoFailed, feed)
         }.store(in: tokens)
     }
 

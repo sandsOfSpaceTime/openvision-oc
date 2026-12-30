@@ -7,6 +7,7 @@
 import Foundation
 import MWDATCamera
 import MWDATCore
+import OVCore
 
 enum GlassesProblem: Error, Equatable {
     case alreadyRegistered
@@ -31,8 +32,10 @@ enum GlassesProblem: Error, Equatable {
     case cameraPermissionNeedsPhone
     case photoFailed
     case photoTooBig
-    /// Heat, battery or power: a standalone photo doesn't say which.
+    /// Heat, battery or power: a standalone photo doesn't say which, and neither do the glasses' readings.
     case healthCritical
+    /// The same error, while the glasses aren't hot and their battery, in percent, isn't low (decision 133).
+    case photoRefused(battery: Int)
     case notConnected
     case sessionTimedOut
     case other(kind: String)
@@ -114,9 +117,11 @@ enum GlassesProblem: Error, Equatable {
         case .permissionDenied: self = .cameraPermissionDenied
         case .deviceDisconnected: self = .notConnected
         case .deviceHealthCritical:
-            switch thermal {
-            case .severe, .critical, .emergency, .shutdown: self = .tooHot
-            default: self = (battery ?? 100) <= 10 ? .batteryLow : .healthCritical
+            switch PhotoRefusal(isHot: thermal?.isHot, battery: battery).reason {
+            case .heat: self = .tooHot
+            case .battery: self = .batteryLow
+            case .neither: self = battery.map { GlassesProblem.photoRefused(battery: $0) } ?? .healthCritical
+            case .unknown: self = .healthCritical
             }
         case .captureFailure(let underlying), .sessionSetupFailed(let underlying):
             let cause = underlying.map { GlassesProblem.from($0) }
@@ -216,7 +221,7 @@ enum GlassesProblem: Error, Equatable {
         case .cameraPermissionNeedsPhone: return "cameraPermissionNeedsPhone"
         case .photoFailed: return "photoFailed"
         case .photoTooBig: return "photoTooBig"
-        case .healthCritical: return "healthCritical"
+        case .healthCritical, .photoRefused: return "healthCritical"
         case .notConnected: return "notConnected"
         case .sessionTimedOut: return "sessionTimedOut"
         case .other(let kind): return kind
@@ -269,6 +274,9 @@ enum GlassesProblem: Error, Equatable {
         case .healthCritical:
             return "Your glasses are too hot, low on battery or at their power limit. Give them a rest, then try "
                 + "again."
+        case .photoRefused(let battery):
+            return "The glasses refused the photo, though they aren't hot and their battery is at \(battery) "
+                + "percent. Try again in a minute, or turn them off and on."
         case .notConnected:
             return "No glasses connected. Turn them on and check Bluetooth."
         case .sessionTimedOut:

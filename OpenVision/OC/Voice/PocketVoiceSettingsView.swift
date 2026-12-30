@@ -27,6 +27,16 @@ struct PocketVoiceSettingsView: View {
             }
 
             Section {
+                Toggle("Start listening when the app opens", isOn: voice.startsWhenOpened)
+                    .accessibilityIdentifier("voice.startsWhenOpened")
+            } header: {
+                Text("Starting")
+            } footer: {
+                Text("Opening the app from closed starts Pocket mode, however you open it: a tap on its icon does "
+                     + "too. Turn it on if Siri's \"start OpenVision\" opens the app but nothing listens.")
+            }
+
+            Section {
                 Picker("Recognizer", selection: voice.recognizer) {
                     Text("Automatic").tag(RecognizerPlan.Preference.automatic)
                     Text("Dictation").tag(RecognizerPlan.Preference.dictation)
@@ -87,6 +97,15 @@ struct PocketVoiceSettingsView: View {
                 Text("System Default picks the best Indian English voice on this phone. For a better one, download an "
                      + "Enhanced or Premium voice in iOS Settings, Accessibility, Read & Speak. "
                      + "Replies don't use Kokoro yet.")
+            }
+
+            Section {
+                Toggle(Briefings.setting, isOn: voice.speaksBriefings)
+                    .accessibilityIdentifier("voice.speaksBriefings")
+            } footer: {
+                Text("Such as a morning brief from your agent. Only through the glasses or another headset, and only "
+                     + "while the glasses say that they're worn. A message waits up to 10 minutes for that; Chat and "
+                     + "History have it either way. A change applies the next time Pocket mode starts.")
             }
 
             Section {

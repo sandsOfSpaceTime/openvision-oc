@@ -139,6 +139,80 @@ final class PocketPhotoTests: XCTestCase {
         XCTAssertNil(request.params["attachments"])
     }
 
+    /// Build 10.5: "stop" right after "Taking a photo" did nothing (D45).
+    func testStopOnItsOwnCancelsThePhotoBeforeItIsTaken() async throws {
+        let socket = try await rig.armed()
+        await rig.say("Hey Jarvis, what am I looking at?")
+        XCTAssertEqual(rig.speaker.spoken, ["Taking a photo."])
+        // The microphone hears the app's own words first.
+        rig.audio.events.speechStarted()
+        await rig.pass(.milliseconds(500))
+        rig.hear("Taking a photo")
+        await rig.pass(.milliseconds(400))
+        rig.hear("Taking a photo. Stop")
+        await rig.pass(.milliseconds(300))
+        rig.audio.events.speechEnded()
+        rig.hear("Taking a photo. Stop.", final: true)
+        await rig.pass(.milliseconds(500))
+        XCTAssertEqual(pocketMode.state, .armed)
+        await rig.pass(.seconds(5))
+        XCTAssertEqual(rig.camera.asked, 0)
+        let request = try await socket.nextRequest()
+        XCTAssertEqual(request.method, "chat.abort", "nothing is sent")
+    }
+
+    func testStopOnItsOwnCancelsThePhotoWhileItIsTaken() async throws {
+        rig.camera.isSlow = true
+        let socket = try await rig.armed()
+        await askForPhoto()
+        XCTAssertEqual(rig.camera.asked, 1)
+        await rig.say("Stop")
+        XCTAssertEqual(pocketMode.state, .armed)
+        await rig.eventually("cancelled") { rig.camera.cancelled == 1 }
+        XCTAssertEqual(rig.audio.played.last, .armed, "you hear that it worked")
+        let request = try await socket.nextRequest()
+        XCTAssertEqual(request.method, "chat.abort", "nothing is sent")
+        XCTAssertEqual(pocketMode.photos.count, 0)
+    }
+
+    // MARK: Refused (decision 133)
+
+    /// What `PhotoRetry` does with tries that end like this, and how many it makes.
+    private func take(_ tries: [Result<String, any Error>]) async -> (result: Result<String, any Error>, count: Int) {
+        var left = tries
+        do {
+            let photo = try await PhotoRetry.take { try left.removeFirst().get() }
+            return (.success(photo), tries.count - left.count)
+        } catch {
+            return (.failure(error), tries.count - left.count)
+        }
+    }
+
+    /// Build 10.5: four photos refused at "heat none, battery 80%", all in a resumed session.
+    func testAnUnexplainedRefusalInAResumedSessionIsTriedOnceInANewOne() async {
+        let cool = GlassesProblem(.deviceHealthCritical, thermal: ThermalLevel.none, battery: 80)
+        let refused = PhotoRefused(problem: cool, wasResumed: true)
+        let again = PhotoRefused(problem: cool, wasResumed: false)
+
+        let worked = await take([.failure(refused), .success("photo")])
+        XCTAssertEqual(try? worked.result.get(), "photo")
+        XCTAssertEqual(worked.count, 2)
+
+        let failed = await take([.failure(refused), .failure(again), .success("a third")])
+        XCTAssertEqual(failed.count, 2, "once")
+        XCTAssertThrowsError(try failed.result.get()) { XCTAssertEqual(($0 as? PhotoRefused)?.problem, cool) }
+
+        let new = await take([.failure(again), .success("photo")])
+        XCTAssertEqual(new.count, 1, "a new session is refused for good")
+    }
+
+    func testARefusalTheReadingsExplainIsNotTriedAgain() async {
+        for problem in [GlassesProblem.tooHot, .batteryLow, .peakPower, .hingesClosed, .cameraPermissionDenied] {
+            let taken = await take([.failure(PhotoRefused(problem: problem, wasResumed: true)), .success("photo")])
+            XCTAssertEqual(taken.count, 1, problem.kind)
+        }
+    }
+
     // MARK: Size
 
     func testAPhotoIsMadeSmallerUntilItFits() async throws {
@@ -178,7 +252,14 @@ final class PocketPhotoTests: XCTestCase {
         let critical = PhotoError.deviceHealthCritical
         XCTAssertEqual(GlassesProblem(critical, thermal: .severe, battery: 5), .tooHot)
         XCTAssertEqual(GlassesProblem(critical, thermal: ThermalLevel.none, battery: 5), .batteryLow)
-        XCTAssertEqual(GlassesProblem(critical, thermal: ThermalLevel.none, battery: 60), .healthCritical)
+        let cool = GlassesProblem(critical, thermal: ThermalLevel.none, battery: 80)
+        XCTAssertEqual(cool.message, "The glasses refused the photo, though they aren't hot and their battery is at "
+            + "80 percent. Try again in a minute, or turn them off and on.")
+        XCTAssertEqual(cool.kind, "healthCritical")
+        XCTAssertTrue(cool.refusesPhotos)
+        // Without both readings nobody can say what it isn't.
+        XCTAssertEqual(GlassesProblem(critical, thermal: ThermalLevel.none, battery: nil), .healthCritical)
+        XCTAssertEqual(GlassesProblem(critical, thermal: .moderate, battery: 80), .healthCritical)
         XCTAssertEqual(GlassesProblem(critical, thermal: nil, battery: nil), .healthCritical)
         XCTAssertEqual(GlassesProblem(StreamError.peakPowerLimit), .peakPower)
         XCTAssertEqual(GlassesProblem(DeviceSessionError.batteryCritical), .batteryLow)
@@ -203,6 +284,8 @@ final class PocketPhotoTests: XCTestCase {
         let old = try JSONDecoder().decode(PocketVoiceSettings.self, from: Data(#"{"wakePhrase":"Hey Friday"}"#.utf8))
         XCTAssertEqual(old.photoPhrases, "read this")
         XCTAssertFalse(old.savesPhotos)
+        XCTAssertFalse(old.startsWhenOpened)
+        XCTAssertTrue(old.speaksBriefings)
         XCTAssertEqual(old.wakePhrase, "Hey Friday")
     }
 }

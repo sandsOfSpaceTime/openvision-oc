@@ -23,6 +23,10 @@ struct PocketVoiceSettings: Codable, Equatable {
     var photoPhrases = PhotoIntent.defaultList
     /// Adds each photo to the phone's library. Otherwise it is only in memory until it is sent.
     var savesPhotos = false
+    /// Opening the app from closed starts Pocket mode (docs/fork/DECISIONS.md 135).
+    var startsWhenOpened = false
+    /// Speaks what your agent sends without being asked (docs/fork/DECISIONS.md 136).
+    var speaksBriefings = true
     /// For testing: the audio session with upstream's options, the phone's speaker by default among them
     /// (docs/fork/DECISIONS.md 121).
     var usesUpstreamAudioOptions = false
@@ -43,6 +47,8 @@ struct PocketVoiceSettings: Codable, Equatable {
         giveUpAfter = read(.giveUpAfter, giveUpAfter)
         photoPhrases = read(.photoPhrases, photoPhrases)
         savesPhotos = read(.savesPhotos, savesPhotos)
+        startsWhenOpened = read(.startsWhenOpened, startsWhenOpened)
+        speaksBriefings = read(.speaksBriefings, speaksBriefings)
         usesUpstreamAudioOptions = read(.usesUpstreamAudioOptions, usesUpstreamAudioOptions)
     }
 

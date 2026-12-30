@@ -21,6 +21,7 @@ private final class FakeEngine: VoiceEngineUnit, @unchecked Sendable {
     var isRunning: Bool { lab.isRunning(self) }
     var hasCurrentFormat: Bool { true }
     var summary: String { "a test engine" }
+    var otherAudio: String? { isVoiceProcessingOn ? "ducks a little" : nil }
 
     init(lab: EngineLab, voiceProcessing: Bool) {
         self.lab = lab
@@ -66,6 +67,7 @@ private final class EngineLab: @unchecked Sendable {
         var refusals = 0
         var refusesAll = false
         var isHandsFree = false
+        var isPrivate = false
         /// Starts with voice processing on the glasses that throw the route onto the phone for a moment
         /// and stop the engine, as iOS did in build 8.5.
         var flickers = 0
@@ -191,7 +193,8 @@ final class VoiceAudioTests: XCTestCase {
             deactivate: { lab.set { $0.deactivations += 1 } },
             preferGlasses: {},
             devices: { lab.counts.devices }, inputName: { lab.counts.devices.input ?? "" },
-            isHandsFree: { lab.counts.isHandsFree }
+            isHandsFree: { lab.counts.isHandsFree },
+            isPrivate: { lab.counts.isPrivate }
         )
         let host = VoiceEngineHost(
             session: session,
@@ -465,6 +468,58 @@ final class VoiceAudioTests: XCTestCase {
         for hasHandsFree in [true, false] {
             XCTAssertEqual(PocketAudioSession.options(hasHandsFree: hasHandsFree, usesUpstreams: true), phone)
         }
+    }
+
+    // MARK: Other apps' sound (decision 132)
+
+    /// Build 10.5: with Pocket mode on, videos in other apps were almost silent.
+    func testOtherAppsPlayOnAtTheirOwnVolume() {
+        for (hasHandsFree, usesUpstreams) in [(true, false), (false, false), (true, true), (false, true)] {
+            let options = PocketAudioSession.options(hasHandsFree: hasHandsFree, usesUpstreams: usesUpstreams)
+            XCTAssertFalse(options.contains(.duckOthers), "lowers them for as long as Pocket mode listens")
+            XCTAssertTrue(options.contains(.mixWithOthers))
+        }
+    }
+
+    func testTheyDipOnlyWhileSomebodySpeaksAndAsLittleAsPossible() {
+        XCTAssertTrue(OtherAudio.ducking.enableAdvancedDucking.boolValue)
+        XCTAssertEqual(OtherAudio.ducking.duckingLevel, .min)
+        XCTAssertEqual(OtherAudio.summary(OtherAudio.ducking), "advanced ducking on, minimum level")
+    }
+
+    /// Decision 136: nothing private may go on when the glasses' Bluetooth goes, not even until the route
+    /// has settled.
+    func testTheOutputIsPrivateOnlyOnceItIsKnownToBe() async throws {
+        var changes = 0
+        audio.events.routeChanged = { changes += 1 }
+        XCTAssertFalse(audio.isPrivate)
+        lab.set { $0.isPrivate = true }
+        try await start()
+        await pass(.seconds(4))
+        XCTAssertTrue(audio.isPrivate)
+        XCTAssertEqual(changes, 0)
+
+        lab.set { $0.isPrivate = false }
+        changeRoute()
+        await breathe()
+        XCTAssertEqual(changes, 1, "at once")
+        XCTAssertFalse(audio.isPrivate, "and not before it was looked at")
+        await pass(.seconds(4))
+        XCTAssertFalse(audio.isPrivate)
+
+        lab.set { $0.isPrivate = true }
+        changeRoute()
+        await pass(.seconds(4))
+        XCTAssertTrue(audio.isPrivate)
+        audio.stop(playing: nil)
+        XCTAssertFalse(audio.isPrivate)
+    }
+
+    func testDiagnosticsCanAskTheEngineAboutOtherAudio() async throws {
+        try await start()
+        XCTAssertEqual(audio.otherAudio, "ducks a little")
+        audio.stop(playing: nil)
+        XCTAssertNil(audio.otherAudio)
     }
 
     func testTheSwitchIsReadAtEachStart() async throws {

@@ -40,16 +40,35 @@ final class PhotoCapture: PocketCamera {
         defer { isBusy = false }
         do {
             try await checkPermission()
-            let (session, isNew) = try await startedSession()
-            defer { pause(session) }
-            let photo = try await capture(with: session, isNew: isNew)
+            let photo = try await PhotoRetry.take { try await self.attempt() }
             OCLog.count(.photosCaptured)
             return photo
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
-            let problem = GlassesProblem.from(error)
+            let problem = (error as? PhotoRefused)?.problem ?? GlassesProblem.from(error)
             glasses.report(problem, while: "taking a photo", show: false)
             throw problem
+        }
+    }
+
+    /// One try. A session in which the glasses refuse ends, so the next try, or the next photo, gets a new
+    /// one: on 30 December 2026 every refusal came in a resumed session (docs/fork/DECISIONS.md 133).
+    private func attempt() async throws -> GlassesPhoto {
+        let (session, isNew) = try await startedSession()
+        do {
+            let photo = try await capture(with: session, isNew: isNew)
+            pause(session)
+            return photo
+        } catch let problem as GlassesProblem where problem.refusesPhotos {
+            let which = isNew ? "a new" : "a resumed"
+            OCLog.error(.glasses, """
+            Photo refused in \(which, privacy: .public) session: \(problem.kind, privacy: .public)
+            """)
+            await endSession()
+            throw PhotoRefused(problem: problem, wasResumed: !isNew)
+        } catch {
+            pause(session)
+            throw error
         }
     }
 

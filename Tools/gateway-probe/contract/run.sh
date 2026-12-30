@@ -321,6 +321,33 @@ probe preamble 120 "$main"
 echo "== reset: /new while subscribed (reports sessions.changed and the new session's history); last chat step"
 probe reset 120 "$main"
 
+echo "== brief: the cron job of docs/fork/openclaw/glasses-voice, run by hand; its message reaches the app"
+# Only this step needs the gateway's scheduler.
+stop_gateway
+unset OPENCLAW_SKIP_CRON
+start_gateway loopback
+probe brief 150 "$main" &
+brief_pid=$!
+background_pids+=("$brief_pid")
+wait_file "$main/ready-brief" 60 || fail "the probe didn't connect for the brief"
+# The commands are the README's, without docker exec. The job is due at 09:30 IST on weekdays only.
+timeout 60 openclaw cron add --port "$gateway_port" --name "Glasses brief" \
+  --declaration-key glasses-brief --agent main \
+  --cron "30 9 * * 1-5" --tz Asia/Kolkata \
+  --session "session:agent:main:glasses" --no-deliver \
+  --message "[voice] Morning brief: call get_today, then tell me in two short sentences what matters today. Don't ask me anything." \
+  > "$work/cron-add.json" 2> "$work/cron.log" || { tail -n 5 "$work/cron.log" >&2; fail "cron add failed"; }
+timeout 60 openclaw cron list --all --json --port "$gateway_port" > "$work/cron-list.json" || fail "cron list failed"
+cron_id="$(node "$contract/cron-brief.mjs" id < "$work/cron-list.json")"
+[ -n "$cron_id" ] || fail "cron list doesn't show the job"
+node "$contract/cron-brief.mjs" check < "$work/cron-list.json"
+timeout 100 openclaw cron run "$cron_id" --wait --port "$gateway_port" > "$work/cron-run.log" 2>&1 ||
+  { tail -n 5 "$work/cron-run.log" >&2; fail "cron run failed"; }
+echo "cron run: finished"
+wait "$brief_pid" || fail "the brief step failed"
+timeout 60 openclaw cron rm "$cron_id" --port "$gateway_port" > /dev/null 2>&1 || fail "cron rm failed"
+echo "cron rm: removed the job"
+
 echo "== revoke: the device is revoked while connected"
 probe revoke 150 "$main" &
 revoke_pid=$!

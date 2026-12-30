@@ -62,6 +62,8 @@ public struct ChatSessionMessage: Sendable, Equatable {
     public let isIncomplete: Bool
     /// True when `chat.message.get` fetched it whole.
     public let wasFetchedWhole: Bool
+    /// True when `chat.history` had it, after a reconnect or a history reset: it can be old.
+    public let wasMissed: Bool
     public let shape: ChatMessageShape?
 
     public init(
@@ -71,6 +73,7 @@ public struct ChatSessionMessage: Sendable, Equatable {
         text: String,
         isIncomplete: Bool = false,
         wasFetchedWhole: Bool = false,
+        wasMissed: Bool = false,
         shape: ChatMessageShape? = nil
     ) {
         self.messageId = messageId
@@ -79,6 +82,7 @@ public struct ChatSessionMessage: Sendable, Equatable {
         self.text = text
         self.isIncomplete = isIncomplete
         self.wasFetchedWhole = wasFetchedWhole
+        self.wasMissed = wasMissed
         self.shape = shape
     }
 }
