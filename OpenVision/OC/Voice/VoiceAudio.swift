@@ -13,6 +13,8 @@ import OVCore
 protocol PocketAudio: AnyObject {
     /// True when iOS removes the app's own sound from the microphone.
     var isVoiceProcessingOn: Bool { get }
+    /// What voice processing does to other apps' sound, for Diagnostics.
+    var otherAudio: String? { get }
     /// The microphone in use, by name: for the screen only.
     var inputName: String { get }
     /// The microphone in use is a Bluetooth hands-free one: the glasses'.
@@ -92,6 +94,7 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
 
     var events = PocketAudioEvents()
     private(set) var isVoiceProcessingOn = false
+    private(set) var otherAudio: String?
     private(set) var inputName = ""
     private(set) var usesGlasses = false
     let speechFormat = VoiceAudio.playerFormat

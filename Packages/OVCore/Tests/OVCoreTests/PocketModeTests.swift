@@ -90,7 +90,10 @@ struct PocketModeTests {
         Row(from: .thinking(unsent: nil), event: .stop, next: .off, actions: toOff),
         Row(from: .thinking(unsent: nil), event: .microphoneRefused, next: .off, actions: refused),
         Row(from: .thinking(unsent: nil), event: .wake, next: .capturing, actions: [.cancelTimers, .play(.capturing)]),
-        Row(from: .thinking(unsent: nil), event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
+        Row(
+            from: .thinking(unsent: nil), event: .stopCommand, next: .armed,
+            actions: [.cancelTimers, .abortRun, .play(.armed)]
+        ),
         Row(from: .thinking(unsent: nil), event: .firstSentence, next: .speaking, actions: [.cancelTimers]),
         Row(
             from: .thinking(unsent: nil), event: .replyEnded, next: .followUp,
@@ -115,7 +118,10 @@ struct PocketModeTests {
             from: .thinking(unsent: question), event: .wake, next: .capturing,
             actions: [.cancelTimers, .play(.capturing)]
         ),
-        Row(from: .thinking(unsent: question), event: .stopCommand, next: .armed, actions: [.cancelTimers, .abortRun]),
+        Row(
+            from: .thinking(unsent: question), event: .stopCommand, next: .armed,
+            actions: [.cancelTimers, .abortRun, .play(.armed)]
+        ),
         Row(from: .thinking(unsent: question), event: .interruptionBegan, next: .paused(.interruption), actions: pause),
         Row(from: .thinking(unsent: question), event: .glassesOff, next: .paused(.glassesOff), actions: takeOff),
         Row(

@@ -227,6 +227,21 @@ final class PocketModeController: ObservableObject {
         }
     }
 
+    /// What Siri or Shortcuts can ask for.
+    enum SiriCommand: String {
+        case start, stop
+    }
+
+    func siriAsked(to command: SiriCommand) {
+        switch command {
+        case .start: startOnScreen()
+        case .stop: stop(.siri)
+        }
+    }
+
+    /// The app was opened.
+    func appOpened() {}
+
     private func cameOnScreen(wantsStart: Bool = false) {
         if wantsStart || startsOnScreen {
             startsOnScreen = false

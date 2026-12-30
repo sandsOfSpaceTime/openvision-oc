@@ -58,6 +58,7 @@ private final class SilentRecognizer: PocketRecognizer {
 @MainActor
 private final class SilentAudio: PocketAudio {
     var isVoiceProcessingOn: Bool { true }
+    var otherAudio: String? { nil }
     var inputName: String { "Mock glasses" }
     var usesGlasses: Bool { true }
     var detectsSpeech: Bool { true }

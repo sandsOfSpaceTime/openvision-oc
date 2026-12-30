@@ -21,6 +21,7 @@ private final class FakeEngine: VoiceEngineUnit, @unchecked Sendable {
     var isRunning: Bool { lab.isRunning(self) }
     var hasCurrentFormat: Bool { true }
     var summary: String { "a test engine" }
+    var otherAudio: String? { isVoiceProcessingOn ? "ducks a little" : nil }
 
     init(lab: EngineLab, voiceProcessing: Bool) {
         self.lab = lab
@@ -465,6 +466,30 @@ final class VoiceAudioTests: XCTestCase {
         for hasHandsFree in [true, false] {
             XCTAssertEqual(PocketAudioSession.options(hasHandsFree: hasHandsFree, usesUpstreams: true), phone)
         }
+    }
+
+    // MARK: Other apps' sound (decision 132)
+
+    /// Build 10.5: with Pocket mode on, videos in other apps were almost silent.
+    func testOtherAppsPlayOnAtTheirOwnVolume() {
+        for (hasHandsFree, usesUpstreams) in [(true, false), (false, false), (true, true), (false, true)] {
+            let options = PocketAudioSession.options(hasHandsFree: hasHandsFree, usesUpstreams: usesUpstreams)
+            XCTAssertFalse(options.contains(.duckOthers), "lowers them for as long as Pocket mode listens")
+            XCTAssertTrue(options.contains(.mixWithOthers))
+        }
+    }
+
+    func testTheyDipOnlyWhileSomebodySpeaksAndAsLittleAsPossible() {
+        XCTAssertTrue(OtherAudio.ducking.enableAdvancedDucking.boolValue)
+        XCTAssertEqual(OtherAudio.ducking.duckingLevel, .min)
+        XCTAssertEqual(OtherAudio.summary(OtherAudio.ducking), "advanced ducking on, minimum level")
+    }
+
+    func testDiagnosticsCanAskTheEngineAboutOtherAudio() async throws {
+        try await start()
+        XCTAssertEqual(audio.otherAudio, "ducks a little")
+        audio.stop(playing: nil)
+        XCTAssertNil(audio.otherAudio)
     }
 
     func testTheSwitchIsReadAtEachStart() async throws {

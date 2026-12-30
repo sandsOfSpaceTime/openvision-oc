@@ -63,6 +63,7 @@
 		4311DE5A0DB995611DB30A1A /* MetricsCollector+Configuration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669EB2820345D230AB0F9FAC /* MetricsCollector+Configuration.swift */; };
 		453CCF69081B768ECA53B576 /* MeetingTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 656183DEF364E8E2B0CDDE00 /* MeetingTranscriber.swift */; };
 		456B4E46EE405F5C8F45B04D /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ABBF4AC21A442A2C3CF6750 /* Theme.swift */; };
+		48C2D4A6553A13715CBE686C /* PhotoRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B08F55126974DEC864D4EB77 /* PhotoRetry.swift */; };
 		49745C2C8A2C387CABD1BF22 /* CloudTTSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1915817D2499257208DB6762 /* CloudTTSService.swift */; };
 		49A41775E55F09F56289E3D4 /* PocketModeController+Turns.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF37A541A71BD2BA70D0B4F /* PocketModeController+Turns.swift */; };
 		49DFBFFE52D341E96BCE382E /* AppleFoundationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B97C063C947F53F6E209D1 /* AppleFoundationService.swift */; };
@@ -382,6 +383,7 @@
 		ADCFF581A7AE50FBF35EA257 /* GeminiLiveService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiLiveService.swift; sourceTree = "<group>"; };
 		AEE0936BCD459901B6D4C906 /* ScriptedTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptedTransport.swift; sourceTree = "<group>"; };
 		AFF37A541A71BD2BA70D0B4F /* PocketModeController+Turns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PocketModeController+Turns.swift"; sourceTree = "<group>"; };
+		B08F55126974DEC864D4EB77 /* PhotoRetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoRetry.swift; sourceTree = "<group>"; };
 		B2B78D6C28BEFF1F8426997C /* AudioCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCaptureService.swift; sourceTree = "<group>"; };
 		B2FD4A9B156D92B468B28864 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		B50F1F8FB3F5F4D700EA591B /* SettingsSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSecrets.swift; sourceTree = "<group>"; };
@@ -1030,6 +1032,7 @@
 				7BB4408D59A24D0B78A9FCD0 /* MetaRegistrationRequestView.swift */,
 				9C54E2D4B4AD1FEC53E3871B /* MockGlasses.swift */,
 				56A3531D1797D5385DB86947 /* PhotoCapture.swift */,
+				B08F55126974DEC864D4EB77 /* PhotoRetry.swift */,
 				FF2042E8150B9A397EB25E3F /* PhotoRun.swift */,
 				5A52FC9D5A8AE19C43DF1DCD /* PocketCamera.swift */,
 			);
@@ -1429,6 +1432,7 @@
 				A6DFAE3BA2649C4A1EBD9CEB /* PairingFlow.swift in Sources */,
 				132BB9A92944ED3BAFA40F5F /* PairingView.swift in Sources */,
 				F3410F006816F5AB0ECE4188 /* PhotoCapture.swift in Sources */,
+				48C2D4A6553A13715CBE686C /* PhotoRetry.swift in Sources */,
 				C6D204CA79B21AB0C927940B /* PhotoRun.swift in Sources */,
 				DCAF7B3F2691364ED701A1A2 /* PocketAudioSession+Live.swift in Sources */,
 				9E0A3587A778FD8E10CF5320 /* PocketCamera.swift in Sources */,

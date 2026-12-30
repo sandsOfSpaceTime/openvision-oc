@@ -13,7 +13,7 @@ struct StartPocketModeIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        PocketModeController.shared.startOnScreen()
+        PocketModeController.shared.siriAsked(to: .start)
         return .result()
     }
 }
@@ -25,7 +25,7 @@ struct StopPocketModeIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        PocketModeController.shared.stop(.siri)
+        PocketModeController.shared.siriAsked(to: .stop)
         return .result()
     }
 }

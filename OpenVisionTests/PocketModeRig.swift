@@ -52,6 +52,7 @@ final class FakeRecognizer: PocketRecognizer {
 @MainActor
 final class FakeAudio: PocketAudio {
     var isVoiceProcessingOn = true
+    var otherAudio: String? = "advanced ducking on, minimum level"
     var inputName = "Test glasses"
     var usesGlasses = true
     var detectsSpeech = true

@@ -26,6 +26,8 @@ protocol VoiceEngineUnit: AnyObject {
     var hasCurrentFormat: Bool { get }
     /// "16000 Hz, 1 channels", for the log.
     var summary: String { get }
+    /// What voice processing does to other apps' sound, as the engine reports it. Nil without it.
+    var otherAudio: String? { get }
 
     func startAgain() throws
     func play(_ buffer: AVAudioPCMBuffer, on player: VoicePlayer, whenDone: @escaping @Sendable (PlayOutcome) -> Void)
@@ -35,6 +37,24 @@ protocol VoiceEngineUnit: AnyObject {
 
 enum VoicePlayer {
     case speech, cues
+}
+
+/// How much voice processing lowers other apps' sound, such as a video's (docs/fork/DECISIONS.md 132).
+enum OtherAudio {
+    typealias Ducking = AVAudioVoiceProcessingOtherAudioDuckingConfiguration
+
+    static let ducking = Ducking()
+
+    static func summary(_ ducking: Ducking) -> String {
+        let level = switch ducking.duckingLevel {
+        case .default: "default"
+        case .min: "minimum"
+        case .mid: "medium"
+        case .max: "maximum"
+        @unknown default: "unknown"
+        }
+        return "advanced ducking \(ducking.enableAdvancedDucking.boolValue ? "on" : "off"), \(level) level"
+    }
 }
 
 /// The audio session, as Pocket mode uses it. Its calls can take a while, so they run on the host's queue.
@@ -58,8 +78,16 @@ final class VoiceEngineHost: @unchecked Sendable {
     struct Started: Sendable {
         let isVoiceProcessingOn: Bool
         let summary: String
+        let otherAudio: String?
         /// The input was the glasses just before the start.
         let wasHandsFree: Bool
+
+        init(_ unit: any VoiceEngineUnit, wasHandsFree: Bool) {
+            isVoiceProcessingOn = unit.isVoiceProcessingOn
+            summary = unit.summary
+            otherAudio = unit.otherAudio
+            self.wasHandsFree = wasHandsFree
+        }
     }
 
     struct Status: Sendable {
@@ -127,9 +155,7 @@ final class VoiceEngineHost: @unchecked Sendable {
             self.observer = AudioNotifications.observe(.AVAudioEngineConfigurationChange, object: unit.notifier) { _ in
                 onChange()
             }
-            return Started(
-                isVoiceProcessingOn: unit.isVoiceProcessingOn, summary: unit.summary, wasHandsFree: wasHandsFree
-            )
+            return Started(unit, wasHandsFree: wasHandsFree)
         }
     }
 
@@ -139,9 +165,7 @@ final class VoiceEngineHost: @unchecked Sendable {
             guard let unit = self.unit else { throw VoiceAudioError.noMicrophone }
             let wasHandsFree = self.session.isHandsFree()
             try unit.startAgain()
-            return Started(
-                isVoiceProcessingOn: unit.isVoiceProcessingOn, summary: unit.summary, wasHandsFree: wasHandsFree
-            )
+            return Started(unit, wasHandsFree: wasHandsFree)
         }
     }
 
@@ -294,6 +318,9 @@ final class AppleVoiceEngine: VoiceEngineUnit {
     var isVoiceProcessingOn: Bool { engine.inputNode.isVoiceProcessingEnabled }
     var hasCurrentFormat: Bool { engine.inputNode.outputFormat(forBus: 0) == format }
     var summary: String { "\(Int(format.sampleRate)) Hz, \(format.channelCount) channels" }
+    var otherAudio: String? {
+        isVoiceProcessingOn ? OtherAudio.summary(engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration) : nil
+    }
 
     /// Builds and starts it. `feed` gets the microphone's first channel, on an audio thread.
     init(voiceProcessing: Bool, playing playerFormat: AVAudioFormat?, feed: @escaping VoiceEngineHost.Feed) throws {

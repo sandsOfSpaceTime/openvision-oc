@@ -294,6 +294,67 @@ final class PocketInterruptionTests: XCTestCase {
         XCTAssertTrue(lines.contains("Listening last stopped: Siri or Shortcuts"), "\(lines)")
     }
 
+    /// Build 10.5: Siri opened the app, nothing listened, and the log had no trace of its command (D37).
+    func testSirisCommandsAreOnRecord() async throws {
+        _ = try await rig.gateway.connected()
+        rig.isOnScreen = false
+        pocketMode.siriAsked(to: .start)
+        var lines = pocketMode.diagnosticLines
+        XCTAssertTrue(lines.contains("Siri's last command: start, before the app was on screen"), "\(lines)")
+        rig.isOnScreen = true
+        rig.cameOnScreen.send()
+        await rig.eventually("armed") { pocketMode.state == .armed }
+        pocketMode.siriAsked(to: .stop)
+        XCTAssertEqual(pocketMode.state, .off)
+        lines = pocketMode.diagnosticLines
+        XCTAssertTrue(lines.contains("Siri's last command: stop, with the app on screen"), "\(lines)")
+    }
+
+    /// So that "start OpenVision" works even when Siri only opens the app (decision 135).
+    func testItListensOnceTheAppOpensIfYouWantThat() async throws {
+        rig.settings.startsWhenOpened = true
+        _ = try await rig.gateway.connected()
+        rig.isOnScreen = false
+        pocketMode.appOpened()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning, "not before it is on screen")
+        rig.isOnScreen = true
+        rig.cameOnScreen.send()
+        await rig.eventually("armed") { pocketMode.state == .armed }
+
+        pocketMode.stop(.button)
+        pocketMode.appOpened()
+        rig.cameOnScreen.send()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning, "once for each launch")
+    }
+
+    func testOpeningTheAppStartsNothingOtherwise() async throws {
+        pocketMode.appOpened()
+        rig.settings.startsWhenOpened = true
+        pocketMode.appOpened()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning, "the setting was off when it opened")
+
+        let other = PocketRig()
+        defer { other.tearDown() }
+        other.settings.startsWhenOpened = true
+        other.pocketMode.appOpened()
+        await other.settle()
+        XCTAssertFalse(other.pocketMode.isRunning)
+        XCTAssertNil(other.pocketMode.problem, "not paired yet")
+        XCTAssertEqual(other.audio.played, [])
+    }
+
+    func testAStopBeforeTheAppOpensKeepsItOff() async throws {
+        rig.settings.startsWhenOpened = true
+        _ = try await rig.gateway.connected()
+        pocketMode.siriAsked(to: .stop)
+        pocketMode.appOpened()
+        await rig.settle()
+        XCTAssertFalse(pocketMode.isRunning)
+    }
+
     func testWaitingSummariesRunWhenItStopsButNotForMeetingNotes() async throws {
         _ = try await rig.armed()
         pocketMode.stop(.meetingNotes)
