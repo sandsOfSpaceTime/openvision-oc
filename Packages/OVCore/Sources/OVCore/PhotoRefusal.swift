@@ -24,7 +24,7 @@ public struct PhotoRefusal: Sendable, Equatable {
     /// The session was the last photo's, resumed.
     public let wasResumed: Bool
 
-    public init(isHot: Bool?, battery: Int?, wasResumed: Bool) {
+    public init(isHot: Bool?, battery: Int?, wasResumed: Bool = false) {
         self.isHot = isHot
         self.battery = battery
         self.wasResumed = wasResumed
@@ -36,6 +36,12 @@ public struct PhotoRefusal: Sendable, Equatable {
         return isHot == false && battery != nil ? .neither : .unknown
     }
 
-    /// Whether one more try, in a new session, is worth it.
-    public var triesAgain: Bool { false }
+    /// Whether one more try, in a new session, is worth it: the refusal has no known reason, and the
+    /// session wasn't new.
+    public var triesAgain: Bool {
+        switch reason {
+        case .heat, .battery: false
+        case .neither, .unknown: wasResumed
+        }
+    }
 }

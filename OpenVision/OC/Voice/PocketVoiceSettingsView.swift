@@ -27,6 +27,16 @@ struct PocketVoiceSettingsView: View {
             }
 
             Section {
+                Toggle("Start listening when the app opens", isOn: voice.startsWhenOpened)
+                    .accessibilityIdentifier("voice.startsWhenOpened")
+            } header: {
+                Text("Starting")
+            } footer: {
+                Text("Opening the app from closed starts Pocket mode, however you open it: a tap on its icon does "
+                     + "too. Turn it on if Siri's \"start OpenVision\" opens the app but nothing listens.")
+            }
+
+            Section {
                 Picker("Recognizer", selection: voice.recognizer) {
                     Text("Automatic").tag(RecognizerPlan.Preference.automatic)
                     Text("Dictation").tag(RecognizerPlan.Preference.dictation)

@@ -246,6 +246,7 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
         isWanted = false
         isStarting = false
         isVoiceProcessingOn = false
+        otherAudio = nil
         needsSession = false
         ownStart = nil
         hasOwnChange = false
@@ -348,13 +349,14 @@ final class VoiceAudio: PocketAudio, SpeechOutput {
         // `stop` and `pause` queue their own stop after this start.
         try check(mine)
         isVoiceProcessingOn = started.isVoiceProcessingOn
+        otherAudio = started.otherAudio
         if started.isVoiceProcessingOn, started.wasHandsFree {
             ownStart = now()
             usesGlasses = true
         }
         OCLog.info(.audio, """
         Listening (\(why, privacy: .public)): voice processing \(started.isVoiceProcessingOn), \
-        \(started.summary, privacy: .public)
+        \(started.summary, privacy: .public), other apps: \(started.otherAudio ?? "not lowered", privacy: .public)
         """)
         if !started.isVoiceProcessingOn {
             OCLog.error(.audio, "No voice processing: the reply may be heard by the microphone")
@@ -496,6 +498,7 @@ extension VoiceAudio {
 
     private func restart(_ decision: AudioRestartPolicy.Decision, why: String, _ mine: Int) async throws {
         isVoiceProcessingOn = false
+        otherAudio = nil
         try await carryOut(decision, why: why, mine)
         if let status = await host.status() {
             try check(mine)

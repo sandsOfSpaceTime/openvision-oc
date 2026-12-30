@@ -393,7 +393,10 @@ extension PocketMode {
         switch state {
         case .capturing:
             actions = [.abortRun]
-        case .thinking, .followUp:
+        case .thinking:
+            // Nothing was playing, so the sound is all that tells you it worked.
+            actions = [.cancelTimers, .abortRun, .play(.armed)]
+        case .followUp:
             actions = [.cancelTimers, .abortRun]
         case .speaking:
             actions = [.stopPlayback, .abortRun]

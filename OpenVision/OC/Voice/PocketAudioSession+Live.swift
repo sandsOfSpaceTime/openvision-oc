@@ -3,7 +3,9 @@
 // (docs/fork/PLAN.md section 7). Upstream (AudioSessionManager.configureVoiceChat) always asks for the
 // phone's speaker by default. Here that is asked for only without a hands-free microphone, because iOS
 // seemed to answer each start of voice processing with it and moved the route off the glasses for a
-// moment. A switch in Settings, Voice Control puts upstream's options back (docs/fork/DECISIONS.md 121).
+// moment. A switch in Settings, Voice Control puts that option back (docs/fork/DECISIONS.md 121). Upstream
+// also lowers other apps for as long as the session is on; here only voice processing does, while somebody
+// speaks (OtherAudio in VoiceEngine.swift; docs/fork/DECISIONS.md 132).
 
 import AVFoundation
 import OVCore
@@ -38,9 +40,7 @@ extension PocketAudioSession {
     }
 
     static func options(hasHandsFree: Bool, usesUpstreams: Bool) -> AVAudioSession.CategoryOptions {
-        let options: AVAudioSession.CategoryOptions = [
-            .allowBluetoothHFP, .allowBluetoothA2DP, .mixWithOthers, .duckOthers
-        ]
+        let options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP, .mixWithOthers]
         return hasHandsFree && !usesUpstreams ? options : options.union(.defaultToSpeaker)
     }
 

@@ -60,6 +60,8 @@ final class FakeAudio: PocketAudio {
     var error: (any Error)?
     private(set) var isRunning = false
     private(set) var played: [Earcon] = []
+    /// What the microphone's sound goes to.
+    private(set) var feed: (@Sendable (AVAudioPCMBuffer) -> Void)?
 
     /// Set to hold `start` until `letStart`, as a slow engine does.
     var isSlow = false
@@ -72,6 +74,7 @@ final class FakeAudio: PocketAudio {
         if isSlow { await withCheckedContinuation { held = $0 } }
         guard epoch == mine else { throw CancellationError() }
         if let error { throw error }
+        self.feed = feed
         isRunning = true
     }
     func letStart() {

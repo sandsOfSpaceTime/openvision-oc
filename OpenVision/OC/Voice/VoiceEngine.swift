@@ -43,7 +43,9 @@ enum VoicePlayer {
 enum OtherAudio {
     typealias Ducking = AVAudioVoiceProcessingOtherAudioDuckingConfiguration
 
-    static let ducking = Ducking()
+    /// Advanced: only while you or the app speak, not for as long as the microphone is on. The minimum:
+    /// the most that is left of the other app.
+    static let ducking = Ducking(enableAdvancedDucking: true, duckingLevel: .min)
 
     static func summary(_ ducking: Ducking) -> String {
         let level = switch ducking.duckingLevel {
@@ -345,6 +347,7 @@ final class AppleVoiceEngine: VoiceEngineUnit {
         if voiceProcessing {
             // On the input and the output at once, before anything is connected.
             try input.setVoiceProcessingEnabled(true)
+            input.voiceProcessingOtherAudioDuckingConfiguration = OtherAudio.ducking
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceAudioError.noMicrophone }

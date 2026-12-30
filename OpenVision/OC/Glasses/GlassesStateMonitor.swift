@@ -91,6 +91,15 @@ extension LinkState {
 }
 
 extension ThermalLevel {
+    /// Whether heat is a reason to refuse a photo. Nil when the glasses don't say, or are only warm.
+    var isHot: Bool? {
+        switch self {
+        case .severe, .critical, .emergency, .shutdown: return true
+        case .none, .light: return false
+        case .unknown, .moderate: return nil
+        }
+    }
+
     var logName: String {
         switch self {
         case .unknown: return "unknown"

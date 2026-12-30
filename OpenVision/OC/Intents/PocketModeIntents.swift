@@ -34,7 +34,11 @@ struct OpenVisionShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: StartPocketModeIntent(),
-            phrases: ["Start \(.applicationName)", "Start listening with \(.applicationName)"],
+            // Siri may take the first one for "open the app"; the last can't be (docs/fork/DECISIONS.md 135).
+            phrases: [
+                "Start \(.applicationName)", "Start listening with \(.applicationName)",
+                "Start Pocket Mode in \(.applicationName)"
+            ],
             shortTitle: "Start",
             systemImageName: "ear"
         )
