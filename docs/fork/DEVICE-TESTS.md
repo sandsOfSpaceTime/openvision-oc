@@ -85,6 +85,25 @@ of the next session, together with the exported diagnostics log (`diagnostics/`,
 | 9.1 | 2026-12-29 | D39 | Fail | It stopped after exactly 10 minutes, and the tap started Pocket mode again. But from 13:27:55 to 13:30:38 the glasses said "not worn" while they were worn, so it stayed paused. Fixed on the s4.1-photos branch (decision 126) |
 | 9.1 | 2026-12-29 | Outside the checklist | Fail | The wake phrase in the middle of a request threw away what came before it. At 12:59:25 and 13:31:38, 25 s and 35 s of speech ended as "Nothing was said after the wake phrase". Fixed on the s4.1-photos branch (decision 125) |
 | 9.1 | 2026-12-29 | D9, D19 | Not run | To be run on session 4.1's build |
+| 10.5 | 2026-12-30 | Everyday turns, D39, D42 | Pass | Session 4.1's build 2.14.0 (10.5), commit `febe482`. D39 stopped after 10 minutes at 17:39:14 UTC |
+| 10.5 | 2026-12-30 | D44 | Fail | Seven photos arrived, all standalone and sent as 960 x 720; the table below has their times. Four were refused as "too hot or low on power", at 16:13:33, 16:14:30, 16:16:04 and 17:22:21 UTC, 42 to 80 ms after the app asked and before anything was sent. The glasses said heat "none" and battery 80%, 80%, 80% and 100%. All four refusals were in a resumed session, where five other photos worked; both photos in a new session worked. Toolkit 1.2.0 sends photos over Wi-Fi and lists no fix for this, so it isn't the answer. To be fixed on the s4.2-dashboard branch (decision 133) |
+| 10.5 | 2026-12-30 | D45 | Fail | "Stop" on its own, right after "Taking a photo" at 16:10:59 UTC, did nothing: the photo was taken and answered. The app followed a bare "stop" only while a reply played. To be fixed on the s4.2-dashboard branch (decision 134). Saving photos wasn't run |
+| 10.5 | 2026-12-30 | D43 | Fail | With the glasses saying "not worn" (17:24:04, 17:25:18 and 17:26:18 UTC), nothing said reached the app: the recognizer never reported "Hey Jarvis" or any other words. So it isn't a wake phrase that was heard and ignored. The log couldn't tell a silent microphone from a recognizer that missed it; the next build counts both |
+| 10.5 | 2026-12-30 | D37 | Fail | Siri opened the app at 17:43:41 and 17:43:59 UTC and Pocket mode didn't start. The log has no trace of the start command, so either Siri only opened the app, or the start hung before its first line. Build 9.1 started within 1.4 s. "Stop OpenVision" with the side button worked at 17:46:41 UTC. To be fixed on the s4.2-dashboard branch (decision 135) |
+| 10.5 | 2026-12-30 | Outside the checklist | Fail | With Pocket mode on, videos in other apps were almost silent. To be fixed on the s4.2-dashboard branch (decision 132) |
+| 10.5 | 2026-12-30 | D9, D19 | Not run | To be run on session 4.2's build |
+
+Photo times from build 10.5 (D44, 30 December 2026):
+
+| UTC | Session | Request to JPEG | Capture to JPEG | Received | Sent |
+| --- | --- | --- | --- | --- | --- |
+| 15:34:22 | new | 5.5 s | 2.4 s | 48 KB | 86 KB |
+| 16:00:21 | resumed | 3.4 s | 1.9 s | 50 KB | 89 KB |
+| 16:08:54 | resumed | 3.7 s | 2.3 s | 63 KB | 106 KB |
+| 16:09:34 | resumed | 3.4 s | 2.0 s | 43 KB | 83 KB |
+| 16:09:57 | resumed | 3.5 s | 1.9 s | 45 KB | 85 KB |
+| 16:11:04 | resumed | 4.6 s | 3.2 s | 90 KB | 135 KB |
+| 17:21:38 | new | 4.4 s | 1.5 s | 21 KB | 36 KB |
 
 ## Known issues
 
