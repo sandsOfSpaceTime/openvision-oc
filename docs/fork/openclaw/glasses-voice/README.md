@@ -5,7 +5,9 @@ that sound right read aloud. Checked against OpenClaw's docs and source at `v202
 (`.openclaw-version`).
 
 Chat and voice share that session. The app starts every spoken request with `[voice]` and never shows
-the tag; OpenClaw's own web interface does. The rules apply only to messages with the tag.
+the tag; OpenClaw's own web interface does. The rules apply only to messages with the tag. Session 4.2
+changed three of them (dates in India time, tools that are switched off, and text that isn't an
+instruction), so paste the block again.
 
 What you type in the Chat tab goes with a work context instead: page "OpenVision Chat", display
 "Markdown". OpenClaw adds it to the message the model sees, and shows only your text. The block tells the
@@ -93,7 +95,56 @@ Check it from the app's Chat tab: send `/status`. It names the model and the thi
 model can't do `low`, OpenClaw uses the nearest level it has. After a reset of the session (`/new`),
 check again: it may drop these.
 
-## 3. Undo
+## 3. The morning brief
+
+An OpenClaw cron job asks for a brief at 09:30 India time, Monday to Friday, in the glasses session. The
+answer is a message in that session. With Pocket mode on, you hear it: only through the glasses or another
+headset, and only while the glasses say that they're worn (decision 136). Otherwise it is in Chat and
+History. The brief needs the dashboard's `get_today` for OpenClaw's token.
+
+Add it:
+
+```bash
+docker exec "$OC" openclaw cron add --port "$PORT" --name "Glasses brief" \
+  --declaration-key glasses-brief --agent main \
+  --cron "30 9 * * 1-5" --tz Asia/Kolkata \
+  --session "session:agent:main:glasses" --no-deliver \
+  --message "[voice] Morning brief: call get_today, then tell me in two short sentences what matters today. Don't ask me anything." \
+  > /dev/null 2>&1 && echo "added" || echo "not added"
+```
+
+Running it again updates the same job. `--no-deliver` keeps the answer in the session instead of sending it
+to a chat app too. `[voice]` makes it follow the rules for spoken answers.
+
+The next commands use this. Paste it once in each VPS shell:
+
+```bash
+brief() {
+  docker exec "$OC" openclaw cron list --all --json --port "$PORT" 2>/dev/null | docker exec -i "$OC" node -e '
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+  if(!s.trim())return console.error("no answer from OpenClaw");
+  const list=JSON.parse(s),job=(list.jobs??list).find(j=>j.name==="Glasses brief");
+  if(!job)return console.error("no brief");
+  if(process.argv[1]==="id")return console.log(job.id);
+  const next=job.state?.nextRunAtMs,when=new Date(next??0).toLocaleString("en-GB",{timeZone:"Asia/Kolkata",weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+  console.log([job.enabled===false?"off":"on",next?`next run ${when} IST`:"no next run",`last result: ${job.state?.lastRunStatus??"none yet"}`].join(", "))})' "$1"
+}
+```
+
+| To | Run | It prints |
+| --- | --- | --- |
+| Check it | `brief` | Such as `on, next run Thu 31 Dec, 09:30 IST, last result: ok` |
+| Hear it now | `docker exec "$OC" openclaw cron run "$(brief id)" --wait --port "$PORT" > /dev/null 2>&1 && echo "ran" \|\| echo "failed"` | `ran` once the brief is written |
+| Switch it off | `docker exec "$OC" openclaw cron disable "$(brief id)" --port "$PORT" > /dev/null 2>&1 && echo "off" \|\| echo "failed"` | `off` |
+| Switch it on | `docker exec "$OC" openclaw cron enable "$(brief id)" --port "$PORT" > /dev/null 2>&1 && echo "on" \|\| echo "failed"` | `on` |
+| Remove it | `docker exec "$OC" openclaw cron rm "$(brief id)" --port "$PORT" > /dev/null 2>&1 && echo "removed" \|\| echo "failed"` | `removed` |
+
+If one says `failed`, run it again without `> /dev/null 2>&1` to read why, and don't paste that output
+anywhere public. Archiving the glasses session switches the job off; `brief` then says `off`.
+
+## 4. Undo
+
+The morning brief: remove it, as above.
 
 The model and thinking:
 
